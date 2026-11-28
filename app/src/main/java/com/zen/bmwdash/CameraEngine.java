@@ -154,22 +154,30 @@ final class CameraEngine {
         }, ContextCompat.getMainExecutor(ctx));
     }
 
+    private String modelAsset = "detector.tflite";
+
+    private boolean hasAsset(String name) {
+        try (java.io.InputStream in = ctx.getAssets().open(name)) { return true; } catch (Exception e) { return false; }
+    }
+
     private ObjectDetector make(Delegate where) {
         ObjectDetector.ObjectDetectorOptions o = ObjectDetector.ObjectDetectorOptions.builder()
-                .setBaseOptions(BaseOptions.builder().setModelAssetPath("detector.tflite").setDelegate(where).build())
+                .setBaseOptions(BaseOptions.builder().setModelAssetPath(modelAsset).setDelegate(where).build())
                 .setRunningMode(RunningMode.IMAGE).setMaxResults(25).setScoreThreshold(0.33f).build();
         return ObjectDetector.createFromOptions(ctx, o);
     }
 
     private void loadDetector() {
         if (detector != null) return;
+        // the lighter model is a choice in Setup; if it is missing the usual one is used
+        if (prefs.fastDetector() && hasAsset("detector_fast.tflite")) { modelAsset = "detector_fast.tflite"; engine = "CPU fast"; }
         try { gpu = make(Delegate.GPU); } catch (Throwable e) { Log.w(TAG, "graphics chip not available", e); gpu = null; }
         try {
             cpu = make(Delegate.CPU);
             detector = cpu;
         } catch (Exception e) {
             Log.e(TAG, "detector", e);
-            if (gpu != null) { detector = gpu; engine = "GPU"; gpu = null; return; }
+            if (gpu != null) { detector = gpu; engine = modelAsset.equals("detector.tflite") ? "GPU" : "GPU fast"; gpu = null; return; }
             main.post(() -> listener.onError("Car detection could not start: " + e.getMessage()));
         }
     }
@@ -378,7 +386,10 @@ final class CameraEngine {
             Bitmap seen = dark ? brighten(frame) : frame;
             // take turns: whole frame and road zoom most often, then overhead signals and roadside signs
             List<Detection> dets = new ArrayList<>();
-            int pass = Pace.pass(frameCount++, speed);
+            boolean near = false;
+            for (Track k : recent)
+                if (k.isVehicle() && k.right - k.left > Tracker.NEAR_WIDTH && k.cx() > 0.2f && k.cx() < 0.8f) { near = true; break; }
+            int pass = Pace.pass(frameCount++, speed, near);
             if (pass == 0) detect(seen, 0, 0, w, h, w, h, dets);
             else {
                 int cw = pass == 4 ? w * 17 / 50 : w / 2, ch = pass == 4 ? h * 17 / 50 : h / 2;
@@ -572,7 +583,7 @@ final class CameraEngine {
             if (runs[0] + runs[1] == 40) {
                 // the chip must be clearly faster and find as much
                 boolean better = spent[1] * 10 < spent[0] * 8 && hits[1] * 10 >= hits[0] * 8;
-                if (better) { detector = gpu; engine = "GPU"; try { cpu.close(); } catch (Exception ignored) { } cpu = null; }
+                if (better) { detector = gpu; engine = modelAsset.equals("detector.tflite") ? "GPU" : "GPU fast"; try { cpu.close(); } catch (Exception ignored) { } cpu = null; }
                 else { try { gpu.close(); } catch (Exception ignored) { } gpu = null; }
             }
         }

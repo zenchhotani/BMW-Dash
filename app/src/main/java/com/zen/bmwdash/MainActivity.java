@@ -103,6 +103,10 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
     /** gravity direction and turn rate about it, for the curve we are driving */
     private final float[] gravity = new float[3];
     private double yawRate;
+    /** the next turn on the route: metres to it and its side (-1 left, 1 right); NaN when none */
+    private double turnDistNow = Double.NaN;
+    private int turnDirNow;
+    private long leadSinceAt;
     private long turningUntil, stopUntil, signUntil, signLimitAt, headingAt;
     private double signLimit = Double.NaN, signLimitMeters, lastHeading = Double.NaN;
     private String signLimitRoad = "";
@@ -711,7 +715,11 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         Advisor.Input in = new Advisor.Input();
         in.speed = speed; in.limit = limit; in.flow = data.flow; in.freeFlow = data.freeFlow;
         in.lead = seeing ? lead : null;
-        in.laneDeparture = laneKnown && lane.departing;
+        // moving over towards the lane of an upcoming turn is a choice, not drifting
+        boolean toTurn = !Double.isNaN(turnDistNow) && turnDistNow < 250 && turnDirNow != 0
+                && (lane.position == LaneState.Position.DRIFT_LEFT && turnDirNow < 0
+                || lane.position == LaneState.Position.DRIFT_RIGHT && turnDirNow > 0);
+        in.laneDeparture = laneKnown && lane.departing && !toTurn;
         in.laneType = type;
         in.poorView = poorView;
         if (data.weather != null && prefs.weatherMode() != 1) in.weather = data.weather.hazard;
@@ -767,14 +775,15 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
 
     private void carCard(boolean seeing, boolean fresh) {
         if (!seeing || lead == null || Float.isNaN(lead.distance)) { carCard.setVisibility(View.GONE); speedLeadId = -1; return; }
-        if (lead.id != speedLeadId) { speedLeadId = lead.id; theirSpeed = Double.NaN; }
+        if (lead.id != speedLeadId) { speedLeadId = lead.id; theirSpeed = Double.NaN; leadSinceAt = System.currentTimeMillis(); }
         if (fresh && !Float.isNaN(lead.rangeRate)) {
             double v = Math.max(0, speed + lead.rangeRate);
             theirSpeed = Double.isNaN(theirSpeed) ? v : theirSpeed + 0.2 * (v - theirSpeed);
         }
         CarId.Result r = carId.get(lead.id);
         String name = r != null ? r.label() : !prefs.carName() ? "Car ahead" : prefs.aiKey().isEmpty() ? "Car ahead (add AI key for make and model)"
-                : !carId.problem.isEmpty() ? "Car ahead (" + carId.problem + ")" : "Identifying car ahead\u2026";
+                : !carId.problem.isEmpty() ? "Car ahead (" + carId.problem + ")"
+                : lead.right - lead.left < 0.125f || System.currentTimeMillis() - leadSinceAt > 12000 ? "Car ahead" : "Identifying car ahead\u2026";
         if (r != null && r.emergency.equals("police")) name = "\uD83D\uDE93 Police  \u2022  " + name;
         String info = (lead.motion == Track.STOPPED ? "stopped" : Double.isNaN(theirSpeed) || !fresh ? "speed --" : "\u2248 " + Ui.speed(theirSpeed, prefs.mph()) + " " + Ui.unit(prefs.mph()))
                 + "   \u2022   " + Ui.range(lead.distance, prefs.mph())
@@ -1067,6 +1076,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
     private String spokenStep = "";
 
     private void guidance(Advisor.Input in, boolean fresh) {
+        turnDistNow = Double.NaN; turnDirNow = 0;
         if (routes.isEmpty() || last == null) { turnBar.setVisibility(View.GONE); showGuide(null); return; }
         RoadData.Route r = routes.get(selected);
         double[] pr = Geo.project(r.points, last.getLatitude(), last.getLongitude());
@@ -1081,6 +1091,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         for (RoadData.Step s : r.steps) {
             if (s.along <= pr[1] + 12) continue;
             ar.turnAlong = s.along; ar.direction = s.direction;
+            turnDistNow = s.along - pr[1]; turnDirNow = s.direction;
             ar.label = Ui.distance(s.along - pr[1], prefs.mph()) + (s.direction < 0 ? "  LEFT" : s.direction > 0 ? "  RIGHT" : "  AHEAD");
             break;
         }
@@ -1361,6 +1372,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         contact.setText(prefs.sosNumber());
         p.addView(contact);
         CheckBox clean = check(p, "Clean screen: small alerts, messages fade, buttons hide while moving (tap the picture to show them)", prefs.cleanScreen());
+        CheckBox fast = check(p, "Fast detector: about 3 times quicker looks, a little weaker on small, far objects (applies after restarting the app)", prefs.fastDetector());
         CheckBox sharp = check(p, "Sharper night picture (experimental, applies after restarting the app; can slow the preview)", prefs.sharpCamera());
         CheckBox mph = check(p, "Miles per hour", prefs.mph());
         CheckBox voice = check(p, "Spoken alerts and directions", prefs.voice());
@@ -1377,7 +1389,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         new AlertDialog.Builder(this).setTitle("Setup").setView(s).setPositiveButton("Save", (d, w) -> {
             int g = 8;
             try { g = Math.max(1, Math.min(200, Integer.parseInt(gb.getText().toString().trim()))); } catch (NumberFormatException ignored) { }
-            prefs.edit().putBoolean("clean", clean.isChecked()).putBoolean("sharpcam", sharp.isChecked()).apply();
+            prefs.edit().putBoolean("clean", clean.isChecked()).putBoolean("sharpcam", sharp.isChecked()).putBoolean("fastdet", fast.isChecked()).apply();
             showViewMode(); showExtrasLabel();
             prefs.edit().putString("tomtom", key.getText().toString().trim()).putBoolean("mph", mph.isChecked())
                     .putBoolean("voice", voice.isChecked()).putBoolean("autorec", auto.isChecked())

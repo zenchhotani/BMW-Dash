@@ -357,6 +357,21 @@ public class CoreTest {
             sfirst.update(Yy, 0);
             check("first sight of yellow shows yellow for now", sfirst.update(Yy, 100) == Yy);
         }
+        {
+            int whole = 0, wholeNear = 0;
+            for (int i = 0; i < 6; i++) { if (Pace.pass(i, 10) == 0) whole++; if (Pace.pass(i, 10, true) == 0) wholeNear++; }
+            check("whole picture once in six normally", whole == 1);
+            check("whole picture every other look with a car close ahead", wholeNear == 3);
+            check("near pass still visits the zoomed looks", Pace.pass(1, 10, true) == 1 && Pace.pass(3, 10, true) == 2 && Pace.pass(5, 10, true) == 3);
+            Detection bigCar = new Detection("car", .8f, .30f, .35f, .70f, .75f);
+            Detection smallCar = new Detection("car", .8f, .45f, .45f, .55f, .55f);
+            Tracker tnear = new Tracker(), tfar = new Tracker();
+            tnear.update(List.of(bigCar), 0, null); tnear.update(List.of(bigCar), 300, null);
+            tfar.update(List.of(smallCar), 0, null); tfar.update(List.of(smallCar), 300, null);
+            check("close car kept through a missed look", tnear.update(new ArrayList<Detection>(), 2000, null).size() == 1);
+            check("far car dropped after 1.2 s", tfar.update(new ArrayList<Detection>(), 2000, null).isEmpty());
+            check("close car dropped in the end", tnear.update(new ArrayList<Detection>(), 3500, null).isEmpty());
+        }
         System.out.println(fails + " failures"); System.exit(fails == 0 ? 0 : 1);
     }
 }

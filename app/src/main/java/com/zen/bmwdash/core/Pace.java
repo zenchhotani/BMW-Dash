@@ -33,6 +33,14 @@ public final class Pace {
      * Which part of the picture to look at next: 0 whole, 1 road ahead, 2 overhead signals,
      * 3 roadside, 4 far road at double detail. At highway speed the far road comes round most often.
      */
+    public static int pass(long count, double speed, boolean near) {
+        if (!near) return pass(count, speed);
+        // a car close ahead fills the picture and is cut off in the zoomed looks, so only the whole picture
+        // sees it: give it every other look instead of one in six
+        int[] order = speed > HIGHWAY ? new int[]{0, 1, 0, 4, 0, 3} : new int[]{0, 1, 0, 2, 0, 3};
+        return order[(int) (count % order.length)];
+    }
+
     public static int pass(long count, double speed) {
         int[] order = speed > HIGHWAY ? new int[]{1, 4, 0, 1, 4, 3} : new int[]{1, 2, 0, 1, 2, 3};
         return order[(int) (count % order.length)];

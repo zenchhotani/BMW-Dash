@@ -64,6 +64,18 @@ tasks.register('fetchModel') {
             } catch (Exception e) { println "model not available: $path ($e)" }
         }
         if (!ok) throw new GradleException('Could not download the detection model')
+        // the lighter model for the "Fast detector" choice; the app works without it
+        def fast = file('src/main/assets/detector_fast.tflite')
+        if (!(fast.exists() && fast.length() > 500000)) {
+            for (path in ['efficientdet_lite0/int8/latest/efficientdet_lite0.tflite',
+                          'efficientdet_lite0/float16/latest/efficientdet_lite0.tflite']) {
+                try {
+                    new URL(base + path).withInputStream { i -> fast.withOutputStream { it << i } }
+                    if (fast.length() > 500000) { println "fast model: $path (${fast.length()} bytes)"; break }
+                } catch (Exception e) { println "fast model not available: $path ($e)" }
+            }
+            if (fast.exists() && fast.length() <= 500000) fast.delete()
+        }
     }
 }
 preBuild.dependsOn 'fetchModel'

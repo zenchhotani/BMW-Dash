@@ -49,6 +49,8 @@ final class Prefs {
     boolean cleanScreen() { return p.getBoolean("clean", true); }
     /** extra camera tuning for night (fixed focus, 30 fps exposure cap, crisp edges): off unless asked, it can slow the preview */
     boolean sharpCamera() { return p.getBoolean("sharpcam", false); }
+    /** the lighter detection model: much faster, a little weaker on small far objects */
+    boolean fastDetector() { return p.getBoolean("fastdet", false); }
     boolean arRoute() { return extra("x_route"); }
     int storageGb() { return p.getInt("gb", 8); }
 

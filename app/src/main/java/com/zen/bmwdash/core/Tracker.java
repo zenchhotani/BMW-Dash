@@ -50,7 +50,10 @@ public final class Tracker {
             tracks.add(tr);
         }
         for (Iterator<Track> it = tracks.iterator(); it.hasNext(); ) {
-            if (t - it.next().lastSeen > 1200) it.remove();
+            Track k = it.next();
+            // a car close ahead is only seen in the whole-picture looks: do not lose it between two of them
+            long keep = k.isVehicle() && k.right - k.left > NEAR_WIDTH ? 2600 : 1200;
+            if (t - k.lastSeen > keep) it.remove();
         }
         for (Track tr : tracks) { place(tr, lane); if (tr.isVehicle()) judge(tr, t); }
         selectLead();
@@ -228,6 +231,9 @@ public final class Tracker {
     }
 
     /** The nearest vehicle in our path that is not parked. */
+    /** a vehicle wider than this share of the picture is close ahead */
+    public static final float NEAR_WIDTH = 0.26f;
+
     private void selectLead() {
         Track best = null;
         for (Track tr : tracks) {
