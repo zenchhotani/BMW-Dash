@@ -333,6 +333,30 @@ public class CoreTest {
         check("slipping does not bring them back", ld.update(4000, Load.SLIPPING) && ld.update(20000, Load.SLIPPING));
         ld.update(21000, Load.OK);
         check("not back until healthy a good while", ld.update(25000, Load.OK) && !ld.update(29000, Load.OK));
+        {
+            // 20x50 standing light, lamp rows: top 3..8, middle 22..27, bottom 40..45
+            int orange = 0xFFFFA020, lime = 0xFFB0F030, amber = 0xFFFFB000;
+            check("orange lamp at the top is red", SignalColor.classify(lamp(orange, 3), 20, 50) == SignalColor.RED);
+            check("amber lamp in the middle stays yellow", SignalColor.classify(lamp(amber, 22), 20, 50) == SignalColor.YELLOW);
+            check("lime lamp at the bottom is green", SignalColor.classify(lamp(lime, 40), 20, 50) == SignalColor.GREEN);
+            check("yellowish lamp at the bottom is green", SignalColor.classify(lamp(0xFFD8F040, 40), 20, 50) == SignalColor.GREEN);
+            SignalState sa = new SignalState();
+            int Rr = SignalColor.RED, Yy = SignalColor.YELLOW, Gg = SignalColor.GREEN;
+            sa.update(Gg, 0); sa.update(Gg, 100); sa.update(Yy, 2000); int y1 = sa.update(Yy, 2100);
+            check("green then yellow shows yellow", y1 == Yy);
+            long tt = 2100; int last = y1;
+            for (int i = 0; i < 80; i++) { tt += 100; last = sa.update(Yy, tt); }
+            check("yellow that will not end becomes red", last == Rr);
+            SignalState sb = new SignalState();
+            sb.update(Rr, 0); sb.update(Rr, 100); sb.update(Yy, 1000);
+            check("yellow right after red is red", sb.update(Yy, 1100) == Rr);
+            sb.update(Gg, 5000); sb.update(Gg, 5100);
+            sb.update(Yy, 9000);
+            check("red, green, then yellow is a real yellow", sb.update(Yy, 9100) == Yy);
+            SignalState sfirst = new SignalState();
+            sfirst.update(Yy, 0);
+            check("first sight of yellow shows yellow for now", sfirst.update(Yy, 100) == Yy);
+        }
         System.out.println(fails + " failures"); System.exit(fails == 0 ? 0 : 1);
     }
 }

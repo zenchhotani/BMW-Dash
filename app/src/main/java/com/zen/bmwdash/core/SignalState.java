@@ -1,9 +1,18 @@
 package com.zen.bmwdash.core;
 
-/** Steadies frame-by-frame colour reads: two agreeing reads to change, a short hold when lost. */
+/**
+ * Steadies frame-by-frame colour reads: two agreeing reads to change, a short hold when lost.
+ * It also knows how a signal really runs (green, yellow, red, green): yellow never follows red,
+ * and it never lasts long, so a "yellow" that does either is a red lamp the camera washed out.
+ */
 public final class SignalState {
-    private int shown, candidate, count;
-    private long candidateAt, supportedAt;
+    /** a real yellow is over well before this, ms */
+    public static final long YELLOW_MAX = 6000;
+    /** after a red, a yellow inside this long cannot be the same signal, ms */
+    public static final long AFTER_RED = 40000;
+
+    private int shown, candidate, count, lastSolid;
+    private long candidateAt, supportedAt, yellowSince = -1, lastSolidAt;
 
     /** @param read this frame's colour, or NONE when no light could be read */
     public int update(int read, long t) {
@@ -17,6 +26,15 @@ public final class SignalState {
         }
         // LED lamps can flicker on camera, so do not drop the colour at once
         if (shown != SignalColor.NONE && t - supportedAt > 1500) shown = SignalColor.NONE;
+
+        if (shown == SignalColor.YELLOW) {
+            if (yellowSince < 0) yellowSince = t;
+            boolean afterRed = lastSolid == SignalColor.RED && t - lastSolidAt < AFTER_RED;
+            if (afterRed || t - yellowSince > YELLOW_MAX) return SignalColor.RED;
+            return SignalColor.YELLOW;
+        }
+        yellowSince = -1;
+        if (shown != SignalColor.NONE) { lastSolid = shown; lastSolidAt = t; }
         return shown;
     }
 }
