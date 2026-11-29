@@ -530,6 +530,8 @@ final class CameraEngine {
     }
 
     private long focusAt;
+    private int focusId = -1;
+    private float focusX, focusY, focusH;
 
     /** a small enlarged picture of the light we follow, or else of the nearest stop sign, for the screen */
     private void focusPicture(Bitmap frame, List<Track> tracks, Track ours, int light, long t) {
@@ -542,12 +544,24 @@ final class CameraEngine {
         }
         if (target == null) return;
         int w = frame.getWidth(), h = frame.getHeight();
-        float pad = lamp ? 0.25f : 0.12f;
-        float bwf = target.right - target.left, bhf = target.bottom - target.top;
-        int bw = Math.max(40, (int) (bwf * (1 + 2 * pad) * w)), bh = Math.max(40, (int) (bhf * (1 + 2 * pad) * h));
-        bw = Math.min(bw, w); bh = Math.min(bh, h);
-        int x = clamp((int) ((target.left + target.right) / 2f * w) - bw / 2, 0, w - bw);
-        int y = clamp((int) ((target.top + target.bottom) / 2f * h) - bh / 2, 0, h - bh);
+        // the window follows the light calmly: small jitters are smoothed, a real move is followed quickly
+        float tcx = (target.left + target.right) / 2f * w, tcy = (target.top + target.bottom) / 2f * h;
+        float bwp = (target.right - target.left) * w, bhp = (target.bottom - target.top) * h;
+        float wantH = lamp ? Math.max(bhp * 1.6f, bwp * 1.6f * 4f / 3f) : Math.max(bwp, bhp) * 1.4f;
+        wantH = Math.max(wantH, 64f);
+        float aspect = lamp ? 0.75f : 1f;
+        if (target.id != focusId || t - focusAt > 1500) { focusX = tcx; focusY = tcy; focusH = wantH; }
+        else {
+            float off = (float) Math.hypot(tcx - focusX, tcy - focusY) / Math.max(40f, focusH);
+            float a = Math.max(0.3f, Math.min(1f, 0.3f + 0.7f * off));
+            focusX += a * (tcx - focusX); focusY += a * (tcy - focusY);
+            // grows quickly so the light is never cut off, shrinks slowly so the picture does not pump
+            focusH += (wantH > focusH ? 0.5f : 0.12f) * (wantH - focusH);
+        }
+        focusId = target.id;
+        int bh = Math.min(h, Math.round(focusH)), bw = Math.min(w, Math.round(focusH * aspect));
+        int x = clamp(Math.round(focusX - bw / 2f), 0, w - bw);
+        int y = clamp(Math.round(focusY - bh / 2f), 0, h - bh);
         try {
             Bitmap cut = Bitmap.createBitmap(frame, x, y, bw, bh);
             float scale = 150f / Math.max(bw, bh);

@@ -381,6 +381,27 @@ public class CoreTest {
             check("main lens is neither tele nor ultrawide", !Lens.isTele(1.0) && !Lens.isUltraWide(1.0));
             check("unknown lens data gives no zoom", Lens.zoomOver(0, mainEq) == 0 && Lens.equivalent(0, 9.8, 7.3) == 0);
         }
+        {
+            java.util.function.BiFunction<Float, Float, Track> pkCar = (pd, plat) -> {
+                Track k = new Track(); k.label = "car"; k.hits = 10; k.distance = pd; k.lateral = plat; k.motion = Track.PARKED; k.lastSeen = 1000; return k; };
+            List<Track> pkRow = List.of(pkCar.apply(8f, 3f), pkCar.apply(21f, 3.1f));
+            ParkingSpots.Spot pkSpot = ParkingSpots.find(pkRow, 1000);
+            check("gap between two pkCar cars on the right is a space", pkSpot != null && pkSpot.right && pkSpot.length > 7.5 && pkSpot.length < 8.6);
+            check("space starts after the near car", pkSpot != null && Math.abs(pkSpot.ahead - 12.6f) < 0.1f);
+            check("cars bumper to bumper leave no space", ParkingSpots.find(List.of(pkCar.apply(8f, 3f), pkCar.apply(13f, 3f)), 1000) == null);
+            check("a long empty stretch is not called a space", ParkingSpots.find(List.of(pkCar.apply(6f, 3f), pkCar.apply(26f, 3f)), 1000) == null);
+            check("cars on different kerb lines make no space", ParkingSpots.find(List.of(pkCar.apply(8f, 3f), pkCar.apply(21f, 4.9f)), 1000) == null);
+            check("a space on the left is found on the left", ParkingSpots.find(List.of(pkCar.apply(8f, -3f), pkCar.apply(21f, -3f)), 1000).right == false);
+            Track pkMoving = pkCar.apply(21f, 3f); pkMoving.motion = Track.MOVING;
+            check("a pkMoving car is not a pkCar one", ParkingSpots.find(List.of(pkCar.apply(8f, 3f), pkMoving), 1000) == null);
+            ParkingSpots pkNow = new ParkingSpots();
+            check("one look is not enough", pkNow.update(pkRow, 1000, 4) == null);
+            pkNow.update(pkRow, 1300, 4);
+            check("three looks in a pkRow show the space", pkNow.update(pkRow, 1600, 4) != null);
+            check("space is held for a moment", pkNow.update(new ArrayList<Track>(), 2600, 4) != null);
+            check("space is gone after the hold", pkNow.update(new ArrayList<Track>(), 5000, 4) == null);
+            check("nothing said at road speed", new ParkingSpots().update(pkRow, 1000, 20) == null);
+        }
         System.out.println(fails + " failures"); System.exit(fails == 0 ? 0 : 1);
     }
 }

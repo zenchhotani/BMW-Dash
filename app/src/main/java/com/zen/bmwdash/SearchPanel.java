@@ -47,6 +47,12 @@ final class SearchPanel {
 
     private int dp(float v) { return Ui.dp(activity, v); }
 
+    /** opens the search already showing the nearest places of one kind, such as parking */
+    void openCategory(double la, double lo, boolean fix, boolean moving, String query) {
+        open(la, lo, fix, moving);
+        run(query, true);
+    }
+
     void open(double la, double lo, boolean fix, boolean moving) {
         lat = la; lon = lo; hasFix = fix;
         dialog = new Dialog(activity, android.R.style.Theme_Material_NoActionBar);

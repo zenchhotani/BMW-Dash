@@ -91,6 +91,8 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
     private TextView hudSpeed, hudLimit, exitFull;
     private FocusView focusView;
     private boolean lensChecked;
+    private final com.zen.bmwdash.core.ParkingSpots parking = new com.zen.bmwdash.core.ParkingSpots();
+    private TextView parkChip;
     private LinearLayout root, side;
     private TextView roadChip, weatherChip, recChip, adviceBar, turnBar, visionChip, etaChip, trafficButton;
     private HorizontalScrollView routeScroll, buttonScroll;
@@ -278,6 +280,13 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         tc.gravity = Gravity.CENTER_HORIZONTAL;
         tc.topMargin = dp(6);
         top.addView(trafficChip, tc);
+        parkChip = chip("", Ui.GREEN);
+        parkChip.setTextSize(14);
+        parkChip.setVisibility(View.GONE);
+        LinearLayout.LayoutParams pk = new LinearLayout.LayoutParams(-2, -2);
+        pk.gravity = Gravity.CENTER_HORIZONTAL;
+        pk.topMargin = dp(6);
+        top.addView(parkChip, pk);
         weatherBanner = chip("", Ui.CYAN);
         weatherBanner.setTextSize(13);
         weatherBanner.setVisibility(View.GONE);
@@ -344,6 +353,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         buttons.addView(Ui.button(this, "● Rec", Ui.RED, () -> { if (camera != null) camera.toggleRecording(); }));
         buttons.addView(Ui.button(this, "🔒 Lock", Ui.AMBER, () -> lockClip("Clip locked")), margins(-2, -2, 6));
         buttons.addView(Ui.button(this, "⛶ Full", Ui.CYAN, () -> setFull(true)), margins(-2, -2, 6));
+        buttons.addView(Ui.button(this, "🅿 Parking", Ui.GREEN, this::openParking), margins(-2, -2, 6));
         buttons.addView(Ui.button(this, "🔍 Go to", Ui.CYAN, this::openSearch), margins(-2, -2, 6));
         trafficButton = Ui.button(this, "🚦 Traffic", Ui.GREEN, () -> {
             if (prefs.tomtomKey().isEmpty()) { toast("Add your free TomTom key in Setup"); settingsDialog(); return; }
@@ -783,6 +793,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         if (seeing && predicted != null && now - predictedAt < 3000 && (event == null || event.level < predicted.level))
             event = predicted;
         trafficAhead(fresh);
+        showParking(seeing, now);
         weatherSafety(kind, ice, limit, fresh, seeing, now);
         Advisor.Advice advice = Advisor.advise(in);
         if (event != null && event.level >= advice.level) {
@@ -1173,7 +1184,8 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
     private static final String[] EXTRA_NAMES = {
             "Car make and model (needs an AI key)", "Driver prediction: warns a car may move into your lane",
             "3D view instead of the camera picture", "Route drawn on the camera", "Weather outlook and bridge-ice alerts",
-            "Rain and snow radar on the map (US)", "Traffic colours on the map (needs a TomTom key)"};
+            "Rain and snow radar on the map (US)", "Traffic colours on the map (needs a TomTom key)",
+            "Parking spaces: shows a gap between parked cars when driving slowly"};
 
     /** each extra is its own switch; all are off until chosen, and they pause by themselves if the phone falls behind */
     private void extrasDialog() {
@@ -1379,6 +1391,21 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
             if (known.isEmpty() || known.contains("could not")) new Thread(() ->
                     prefs.edit().putString("lensinfo", LensProbe.run(getApplicationContext())).apply(), "lens-probe").start();
         }
+    }
+
+    private void openParking() {
+        if (searchPanel == null) searchPanel = new SearchPanel(this, prefs, data, this::routeTo);
+        searchPanel.openCategory(last == null ? 0 : last.getLatitude(), last == null ? 0 : last.getLongitude(), last != null, speed > 3, "parking");
+    }
+
+    /** a possible gap between two parked cars; only a hint, the driver checks by eye */
+    private void showParking(boolean seeing, long now) {
+        com.zen.bmwdash.core.ParkingSpots.Spot sp = prefs.parking() && seeing ? parking.update(tracks, now, speed) : null;
+        if (sp == null) { parkChip.setVisibility(View.GONE); return; }
+        boolean mph = prefs.mph();
+        parkChip.setText("\uD83C\uDD7F Possible space on the " + (sp.right ? "right" : "left") + ", " + Ui.distance(sp.ahead, mph)
+                + " ahead, about " + Ui.distance(sp.length, mph) + " long");
+        parkChip.setVisibility(View.VISIBLE);
     }
 
     private void cycleMap() {
