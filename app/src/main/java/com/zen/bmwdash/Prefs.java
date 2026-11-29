@@ -47,6 +47,10 @@ final class Prefs {
     boolean view3d() { return extra("x_3d"); }
     /** keep the picture uncovered: small alerts, messages that fade, controls tucked away while moving */
     boolean cleanScreen() { return p.getBoolean("clean", true); }
+    /** the camera fills the screen: speed and limit as numbers in the top corners */
+    boolean fullCamera() { return p.getBoolean("fullcam", false); }
+    /** one line about the phone's lenses, written once by LensProbe */
+    String lensReport() { return p.getString("lensinfo", ""); }
     /** extra camera tuning for night (fixed focus, 30 fps exposure cap, crisp edges): off unless asked, it can slow the preview */
     boolean sharpCamera() { return p.getBoolean("sharpcam", false); }
     /** the lighter detection model: much faster, a little weaker on small far objects */

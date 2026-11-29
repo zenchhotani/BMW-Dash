@@ -372,6 +372,15 @@ public class CoreTest {
             check("far car dropped after 1.2 s", tfar.update(new ArrayList<Detection>(), 2000, null).isEmpty());
             check("close car dropped in the end", tnear.update(new ArrayList<Detection>(), 3500, null).isEmpty());
         }
+        {
+            // a typical phone: main 6.3 mm lens on a 9.8 x 7.3 mm sensor, telephoto 15 mm on 4.9 x 3.7 mm, wide 2.2 mm on 6.4 x 4.8 mm
+            double mainEq = Lens.equivalent(6.3, 9.8, 7.3), teleEq = Lens.equivalent(15.0, 4.9, 3.7), wideEq = Lens.equivalent(2.2, 6.4, 4.8);
+            check("main lens about a 24 mm view", mainEq > 20 && mainEq < 30);
+            check("3x telephoto is told apart from the main lens", Lens.isTele(Lens.zoomOver(teleEq, mainEq)));
+            check("ultrawide is told apart from the main lens", Lens.isUltraWide(Lens.zoomOver(wideEq, mainEq)));
+            check("main lens is neither tele nor ultrawide", !Lens.isTele(1.0) && !Lens.isUltraWide(1.0));
+            check("unknown lens data gives no zoom", Lens.zoomOver(0, mainEq) == 0 && Lens.equivalent(0, 9.8, 7.3) == 0);
+        }
         System.out.println(fails + " failures"); System.exit(fails == 0 ? 0 : 1);
     }
 }

@@ -85,6 +85,12 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
     private OverlayView overlay;
     private PreviewView preview;
     private FrameLayout cameraPane, mapPane;
+    // full camera mode: numbers in the top corners, a close-up window and a way back
+    private LinearLayout topStack;
+    private FrameLayout.LayoutParams topLpRef;
+    private TextView hudSpeed, hudLimit, exitFull;
+    private FocusView focusView;
+    private boolean lensChecked;
     private LinearLayout root, side;
     private TextView roadChip, weatherChip, recChip, adviceBar, turnBar, visionChip, etaChip, trafficButton;
     private HorizontalScrollView routeScroll, buttonScroll;
@@ -234,6 +240,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         cameraPane.setClipChildren(true);
 
         LinearLayout top = new LinearLayout(this);
+        topStack = top;
         top.setOrientation(LinearLayout.VERTICAL);
         LinearLayout chips = new LinearLayout(this);
         roadChip = chip("Finding your road…", Ui.BLUE);
@@ -324,6 +331,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         showArLabel();
         FrameLayout.LayoutParams topLp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
         topLp.setMargins(dp(8), dp(8), dp(8), 0);
+        topLpRef = topLp;
         cameraPane.addView(top, topLp);
 
         LinearLayout bottom = new LinearLayout(this);
@@ -335,6 +343,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         LinearLayout buttons = new LinearLayout(this);
         buttons.addView(Ui.button(this, "● Rec", Ui.RED, () -> { if (camera != null) camera.toggleRecording(); }));
         buttons.addView(Ui.button(this, "🔒 Lock", Ui.AMBER, () -> lockClip("Clip locked")), margins(-2, -2, 6));
+        buttons.addView(Ui.button(this, "⛶ Full", Ui.CYAN, () -> setFull(true)), margins(-2, -2, 6));
         buttons.addView(Ui.button(this, "🔍 Go to", Ui.CYAN, this::openSearch), margins(-2, -2, 6));
         trafficButton = Ui.button(this, "🚦 Traffic", Ui.GREEN, () -> {
             if (prefs.tomtomKey().isEmpty()) { toast("Add your free TomTom key in Setup"); settingsDialog(); return; }
@@ -376,6 +385,35 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         botLp.setMargins(dp(8), 0, dp(8), dp(8));
         cameraPane.addView(bottom, botLp);
 
+        // full camera mode: only numbers, speed on the left and the limit on the right
+        hudSpeed = Ui.text(this, "–", 40, 0xFFFFFFFF, true);
+        hudSpeed.setGravity(Gravity.CENTER);
+        GradientDrawable hs = new GradientDrawable();
+        hs.setCornerRadius(dp(16)); hs.setColor(0xB0000000);
+        hudSpeed.setBackground(hs);
+        hudSpeed.setMinWidth(dp(84));
+        hudSpeed.setPadding(dp(10), dp(2), dp(10), dp(2));
+        FrameLayout.LayoutParams hsl = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        hsl.setMargins(dp(10), dp(8), 0, 0);
+        hudSpeed.setVisibility(View.GONE);
+        cameraPane.addView(hudSpeed, hsl);
+        hudLimit = Ui.text(this, "", 32, 0xFF000000, true);
+        hudLimit.setGravity(Gravity.CENTER);
+        GradientDrawable hl = new GradientDrawable();
+        hl.setShape(GradientDrawable.OVAL); hl.setColor(0xFFFFFFFF); hl.setStroke(dp(5), 0xFFE53935);
+        hudLimit.setBackground(hl);
+        FrameLayout.LayoutParams hll = new FrameLayout.LayoutParams(dp(76), dp(76), Gravity.TOP | Gravity.END);
+        hll.setMargins(0, dp(8), dp(10), 0);
+        hudLimit.setVisibility(View.GONE);
+        cameraPane.addView(hudLimit, hll);
+        exitFull = Ui.button(this, "✕", Ui.BLUE, () -> setFull(false));
+        FrameLayout.LayoutParams xl = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL | Gravity.END);
+        xl.setMargins(0, 0, dp(8), 0);
+        exitFull.setVisibility(View.GONE);
+        cameraPane.addView(exitFull, xl);
+        focusView = new FocusView(this);
+        cameraPane.addView(focusView, new FrameLayout.LayoutParams(dp(96), dp(132), Gravity.CENTER_VERTICAL | Gravity.START));
+
         gauges = new GaugeView(this);
 
         mapPane = new FrameLayout(this);
@@ -414,6 +452,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         arrange();
         showNightLabel();
         showViewMode();
+        layoutFull();
     }
 
     /** Cover screen and landscape: side by side. Unfolded square or portrait: stacked. */
@@ -682,6 +721,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         boolean poorView = !seeing || viewBlocked || (weatherKind() != Conditions.CLEAR && brightness < 90);
         gauges.leadUnsure = poorView;
         gauges.invalidate();
+        showHud(fresh, limit);
         applyNight();
         // without a fresh GPS fix we may well be moving, so never slow down on a guess
         if (camera != null) {
@@ -1251,7 +1291,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         if (nav != navShown) { navShown = nav; weights(); map.navigation(nav); }
         boolean calm = nav && speed > 3 && !calibrating;
         boolean asked = SystemClock.elapsedRealtime() < showButtonsUntil;
-        boolean tucked = prefs.cleanScreen() && speed > 3 && !calibrating && !asked;
+        boolean tucked = (prefs.cleanScreen() || prefs.fullCamera()) && speed > 3 && !calibrating && !asked;
         buttonScroll.setVisibility((!calm && !tucked) || asked ? View.VISIBLE : View.GONE);
         routeScroll.setVisibility(calm ? View.GONE : View.VISIBLE);
         boolean slow = camera != null && camera.health() != Load.OK;
@@ -1276,7 +1316,11 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         float ratio = c.screenWidthDp / (float) Math.max(1, c.screenHeightDp);
         boolean wide = ratio > 1.35f, square = !wide && ratio > 0.75f;
         int size = prefs.mapSize();
-        mapPane.setVisibility(size == 2 ? View.GONE : View.VISIBLE);
+        boolean full = prefs.fullCamera();
+        // full camera: only the camera picture stays; the map keeps running, hidden
+        gauges.setVisibility(full ? View.GONE : View.VISIBLE);
+        side.setVisibility(full ? View.GONE : View.VISIBLE);
+        mapPane.setVisibility(full || size == 2 ? View.GONE : View.VISIBLE);
         if (wide) {
             weight(cameraPane, size == 1 ? 1.3f : size == 2 ? 3f : 2.2f); weight(side, 1f);
             weight(gauges, size == 1 ? .6f : .85f); weight(mapPane, size == 1 ? 1.3f : 1f);
@@ -1284,6 +1328,56 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
             weight(cameraPane, size == 1 ? 1.2f : square ? 2.1f : 1.8f);
             weight(gauges, square ? .5f : .58f);
             weight(mapPane, size == 1 ? 1f : .55f);
+        }
+    }
+
+    private void setFull(boolean on) {
+        prefs.edit().putBoolean("fullcam", on).apply();
+        layoutFull();
+        toast(on ? "Full camera. Tap ✕ to go back" : "Normal view");
+        refresh();
+    }
+
+    /** one place that sets how the screen looks in and out of full camera mode */
+    private void layoutFull() {
+        boolean full = prefs.fullCamera();
+        weights();
+        roadChip.setVisibility(full ? View.GONE : View.VISIBLE);
+        weatherChip.setVisibility(full ? View.GONE : View.VISIBLE);
+        hudSpeed.setVisibility(full ? View.VISIBLE : View.GONE);
+        if (!full) hudLimit.setVisibility(View.GONE);
+        exitFull.setVisibility(full ? View.VISIBLE : View.GONE);
+        // warnings and notices start below the two numbers
+        topLpRef.topMargin = full ? dp(90) : dp(8);
+        topStack.setLayoutParams(topLpRef);
+        FrameLayout.LayoutParams f = (FrameLayout.LayoutParams) focusView.getLayoutParams();
+        f.width = dp(full ? 120 : 96); f.height = dp(full ? 164 : 132);
+        focusView.setLayoutParams(f);
+        cameraPane.requestLayout();
+    }
+
+    /** speed and limit as plain numbers; the speed turns red when over the limit */
+    private void showHud(boolean fresh, double limit) {
+        if (!prefs.fullCamera()) return;
+        boolean mph = prefs.mph();
+        hudSpeed.setText(fresh ? String.valueOf(Ui.speed(speed, mph)) : "–");
+        boolean over = fresh && !Double.isNaN(limit) && speed > limit * 1.03 + 0.5;
+        hudSpeed.setTextColor(over ? 0xFFFF5252 : 0xFFFFFFFF);
+        if (Double.isNaN(limit)) hudLimit.setVisibility(View.GONE);
+        else {
+            hudLimit.setText(String.valueOf(Ui.speed(limit, mph)));
+            hudLimit.setVisibility(View.VISIBLE);
+        }
+    }
+
+    @Override public void onFocus(Bitmap crop, String label, int color) {
+        focusView.show(crop, label, color);
+        // the first light or sign seen is when we look at what lenses the phone offers: reading only, no camera is opened
+        if (!lensChecked) {
+            lensChecked = true;
+            String known = prefs.lensReport();
+            if (known.isEmpty() || known.contains("could not")) new Thread(() ->
+                    prefs.edit().putString("lensinfo", LensProbe.run(getApplicationContext())).apply(), "lens-probe").start();
         }
     }
 
@@ -1383,6 +1477,8 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         gb.setInputType(InputType.TYPE_CLASS_NUMBER);
         gb.setText(String.valueOf(prefs.storageGb()));
         p.addView(gb);
+        String lenses = prefs.lensReport();
+        p.addView(Ui.text(this, lenses.isEmpty() ? "Lenses: checked the first time a traffic light or sign is seen" : lenses, 11, Ui.DIM, false));
         p.addView(Ui.text(this, "Driver aid only. Distances and lane readings are camera estimates. Keep your eyes on the road and set this up while parked.", 11, Ui.AMBER, false));
         ScrollView s = new ScrollView(this);
         s.addView(p);

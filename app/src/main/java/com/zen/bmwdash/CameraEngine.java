@@ -87,6 +87,8 @@ final class CameraEngine {
         /** ask first: is a picture of this lead car wanted? */
         boolean wantsCar(int id, int widthPx);
         void onCarPicture(int id, Bitmap crop, int widthPx);
+        /** a close-up of the traffic light or stop sign being read; the listener owns the picture */
+        void onFocus(Bitmap crop, String label, int color);
     }
 
     private static final String TAG = "CameraEngine", FOLDER = "Movies/BMWDash";
@@ -467,6 +469,7 @@ final class CameraEngine {
             }
             int light = signalState.update(read, t);
             if (!reading && t - readAt >= Pace.signMs(heat, speed)) readSigns(frame, horizon, t);
+            if (t - focusAt >= 250) focusPicture(frame, tracks, ours, light, t);
             if (ahead != null && ahead.hits >= 5) {
                 float bw = ahead.right - ahead.left, bh = ahead.bottom - ahead.top;
                 int x = clamp((int) ((ahead.left - bw * 0.08f) * w), 0, w - 2), y = clamp((int) ((ahead.top - bh * 0.08f) * h), 0, h - 2);
@@ -524,6 +527,39 @@ final class CameraEngine {
         out.mean = sum / (float) out.px.length;
         out.res = laneDetector.detect(out.gray, yellow, out.lw, out.lh, horizon, hood, center);
         return out;
+    }
+
+    private long focusAt;
+
+    /** a small enlarged picture of the light we follow, or else of the nearest stop sign, for the screen */
+    private void focusPicture(Bitmap frame, List<Track> tracks, Track ours, int light, long t) {
+        Track target = null;
+        boolean lamp = false;
+        if (ours != null && t - ours.lastSeen <= 1200) { target = ours; lamp = true; }
+        else for (Track k : tracks) {
+            if (!k.label.equals("stop sign") || t - k.lastSeen > 1200) continue;
+            if (target == null || (k.right - k.left) * (k.bottom - k.top) > (target.right - target.left) * (target.bottom - target.top)) target = k;
+        }
+        if (target == null) return;
+        int w = frame.getWidth(), h = frame.getHeight();
+        float pad = lamp ? 0.25f : 0.12f;
+        float bwf = target.right - target.left, bhf = target.bottom - target.top;
+        int bw = Math.max(40, (int) (bwf * (1 + 2 * pad) * w)), bh = Math.max(40, (int) (bhf * (1 + 2 * pad) * h));
+        bw = Math.min(bw, w); bh = Math.min(bh, h);
+        int x = clamp((int) ((target.left + target.right) / 2f * w) - bw / 2, 0, w - bw);
+        int y = clamp((int) ((target.top + target.bottom) / 2f * h) - bh / 2, 0, h - bh);
+        try {
+            Bitmap cut = Bitmap.createBitmap(frame, x, y, bw, bh);
+            float scale = 150f / Math.max(bw, bh);
+            Bitmap big = Bitmap.createScaledBitmap(cut, Math.max(1, Math.round(bw * scale)), Math.max(1, Math.round(bh * scale)), true);
+            if (big != cut) cut.recycle();
+            final String label = !lamp ? "STOP SIGN" : light == SignalColor.RED ? "RED" : light == SignalColor.YELLOW ? "YELLOW"
+                    : light == SignalColor.GREEN ? "GREEN" : "LIGHT";
+            final int color = !lamp ? 0xFFFF4D4D : light == SignalColor.RED ? 0xFFFF4D4D : light == SignalColor.YELLOW ? 0xFFFFC53D
+                    : light == SignalColor.GREEN ? 0xFF3DDC84 : 0xFFFFFFFF;
+            focusAt = t;
+            main.post(() -> { if (closed) big.recycle(); else listener.onFocus(big, label, color); });
+        } catch (RuntimeException e) { Log.w(TAG, "focus", e); }
     }
 
     /** Reads sign text from one side of the upper road view; the sides take turns. */
