@@ -402,6 +402,25 @@ public class CoreTest {
             check("space is gone after the hold", pkNow.update(new ArrayList<Track>(), 5000, 4) == null);
             check("nothing said at road speed", new ParkingSpots().update(pkRow, 1000, 20) == null);
         }
+        {
+            int[] fcDark = new int[400]; java.util.Arrays.fill(fcDark, 0xFF101010);
+            int[] fcGlare = new int[400]; java.util.Arrays.fill(fcGlare, 0xFF202020); for (int i = 0; i < 120; i++) fcGlare[i] = 0xFFFFFFFF;
+            int[] fcLamp = new int[400]; java.util.Arrays.fill(fcLamp, 0xFF101010); for (int i = 0; i < 20; i++) fcLamp[i] = 0xFF40FFC0;
+            int[] fcFace = new int[400]; java.util.Arrays.fill(fcFace, 0xFF301010); for (int i = 0; i < 160; i++) fcFace[i] = 0xFFC02020;
+            check("empty darkness is not shown as a light", !FocusCheck.worthShowing(false, fcDark));
+            check("a lit fcLamp is shown", FocusCheck.worthShowing(false, fcLamp));
+            check("white fcGlare is not a stop sign", !FocusCheck.worthShowing(true, fcGlare));
+            check("fcDark box is not a stop sign", !FocusCheck.worthShowing(true, fcDark));
+            check("a red fcFace is a stop sign", FocusCheck.worthShowing(true, fcFace));
+            LimitGate fcGate = new LimitGate();
+            double fcMap = 11.2;   // 25 mph
+            check("a sign near the fcMap limit is believed at once", fcGate.accept(15.6, fcMap, 1000));
+            check("a far-off sign is not believed on one read", !fcGate.accept(24.6, fcMap, 2000));
+            check("the same far-off value read again is believed", fcGate.accept(24.6, fcMap, 9000));
+            check("with no fcMap limit the sign is believed", new LimitGate().accept(24.6, Double.NaN, 1000));
+            LimitGate fcLate = new LimitGate(); fcLate.accept(24.6, fcMap, 1000);
+            check("a second read too fcLate starts over", !fcLate.accept(24.6, fcMap, 40000));
+        }
         System.out.println(fails + " failures"); System.exit(fails == 0 ? 0 : 1);
     }
 }

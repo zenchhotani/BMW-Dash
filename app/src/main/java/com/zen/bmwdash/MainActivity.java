@@ -91,6 +91,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
     private TextView hudSpeed, hudLimit, exitFull;
     private FocusView focusView;
     private boolean lensChecked;
+    private final com.zen.bmwdash.core.LimitGate limitGate = new com.zen.bmwdash.core.LimitGate();
     private final com.zen.bmwdash.core.ParkingSpots parking = new com.zen.bmwdash.core.ParkingSpots();
     private TextView parkChip;
     private LinearLayout root, side;
@@ -615,6 +616,8 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         for (SignReader.Sign s : signs) {
             if (s.code.equals("limit")) {
                 double v = s.limit * (prefs.mph() ? 0.44704 : 1 / 3.6);
+                // far from the map's limit: believe it only when read twice, so a sign for another road is ignored
+                if (!limitGate.accept(v, data.road.limit, now)) continue;
                 boolean news = Double.isNaN(signLimit) || Math.abs(v - signLimit) > .1;
                 signLimit = v; signLimitAt = now; signLimitMeters = 0; signLimitRoad = data.road.name;
                 if (!news) continue;

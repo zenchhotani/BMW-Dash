@@ -31,7 +31,7 @@ import java.util.concurrent.Executors;
  * OSRM (routes without a key), Nominatim (search), Open-Meteo (weather).
  */
 final class RoadData {
-    static final class Road { String name = ""; double limit = Double.NaN; int lanes; boolean oneway; }
+    static final class Road { String name = ""; double limit = Double.NaN; int lanes; boolean oneway; String highway = ""; }
     static final class Weather { String summary = "", hazard; double temp = Double.NaN, gap = 2; int kind; boolean ice; }
     /** an official National Weather Service alert */
     static final class Alert { String event = "", headline = ""; int severity; }
@@ -215,7 +215,9 @@ final class RoadData {
         Road r = new Road();
         r.name = !tom.name.isEmpty() ? tom.name : !osm.name.isEmpty() ? osm.name : !nom.name.isEmpty() ? nom.name
                 : nearName.isEmpty() ? "" : "Near " + nearName;
-        r.limit = !Double.isNaN(tom.limit) ? tom.limit : !Double.isNaN(osm.limit) ? osm.limit : nom.limit;
+        // car-park aisles and driveways have no limit of their own: do not borrow one from a road nearby
+        boolean lot = osm.highway.equals("service") || osm.highway.equals("parking_aisle") || osm.highway.equals("driveway") || osm.highway.equals("track");
+        r.limit = lot ? osm.limit : !Double.isNaN(tom.limit) ? tom.limit : !Double.isNaN(osm.limit) ? osm.limit : nom.limit;
         r.lanes = osm.lanes; r.oneway = osm.oneway;
         road = r;
     }
@@ -232,11 +234,13 @@ final class RoadData {
                 JSONObject a = g.optJSONObject(j), b = g.optJSONObject(j + 1);
                 if (a == null || b == null) continue;
                 double la = a.optDouble("lat"), lo = a.optDouble("lon"), lb = b.optDouble("lat"), ob = b.optDouble("lon");
-                double score = Geo.toSegment(lat, lon, la, lo, lb, ob)[0];
+                double away = Geo.toSegment(lat, lon, la, lo, lb, ob)[0];
+                double score = away;
                 JSONObject tags = w.optJSONObject("tags");
                 if (tags != null && score < nearest && !tags.optString("name").isEmpty()) { nearest = score; near = tags.optString("name"); }
                 if (headingValid) score += Geo.axisDifference(heading, Geo.bearing(la, lo, lb, ob)) * 0.6;
-                if (score < bestScore) { bestScore = score; best = w; }
+                // only a road we are actually on: a bigger road 40 m behind a car park is not ours
+                if (away <= 35 && score < bestScore) { bestScore = score; best = w; }
             }
         }
         Road r = new Road();
@@ -246,6 +250,7 @@ final class RoadData {
             r.name = name.isEmpty() ? ref : ref.isEmpty() ? name : name + "  •  " + ref;
             double kmh = Geo.parseMaxSpeedKmh(t.has("maxspeed") ? t.optString("maxspeed") : null);
             r.limit = kmh / 3.6;
+            r.highway = t.optString("highway");
             r.oneway = "yes".equals(t.optString("oneway")) || t.optString("highway").startsWith("motorway");
             try { r.lanes = Integer.parseInt(t.optString("lanes", "0")); } catch (NumberFormatException ignored) { }
         }

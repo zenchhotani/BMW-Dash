@@ -49,6 +49,7 @@ import com.google.mediapipe.tasks.core.Delegate;
 import com.google.mediapipe.tasks.vision.core.RunningMode;
 import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector;
 import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetectorResult;
+import com.zen.bmwdash.core.FocusCheck;
 import com.zen.bmwdash.core.RoadUserFilter;
 import com.zen.bmwdash.core.Detection;
 import com.zen.bmwdash.core.LaneDetector;
@@ -542,7 +543,8 @@ final class CameraEngine {
             if (!k.label.equals("stop sign") || t - k.lastSeen > 1200) continue;
             if (target == null || (k.right - k.left) * (k.bottom - k.top) > (target.right - target.left) * (target.bottom - target.top)) target = k;
         }
-        if (target == null) return;
+        // a light with no colour read yet is probably a sign or a lamp post: nothing worth enlarging
+        if (target == null || (lamp && light == SignalColor.NONE)) return;
         int w = frame.getWidth(), h = frame.getHeight();
         // the window follows the light calmly: small jitters are smoothed, a real move is followed quickly
         float tcx = (target.left + target.right) / 2f * w, tcy = (target.top + target.bottom) / 2f * h;
@@ -567,6 +569,10 @@ final class CameraEngine {
             float scale = 150f / Math.max(bw, bh);
             Bitmap big = Bitmap.createScaledBitmap(cut, Math.max(1, Math.round(bw * scale)), Math.max(1, Math.round(bh * scale)), true);
             if (big != cut) cut.recycle();
+            int[] px = new int[big.getWidth() * big.getHeight()];
+            big.getPixels(px, 0, big.getWidth(), 0, 0, big.getWidth(), big.getHeight());
+            // no empty darkness, no street-lamp glare called a stop sign
+            if (!FocusCheck.worthShowing(!lamp, px)) { big.recycle(); return; }
             final String label = !lamp ? "STOP SIGN" : light == SignalColor.RED ? "RED" : light == SignalColor.YELLOW ? "YELLOW"
                     : light == SignalColor.GREEN ? "GREEN" : "LIGHT";
             final int color = !lamp ? 0xFFFF4D4D : light == SignalColor.RED ? 0xFFFF4D4D : light == SignalColor.YELLOW ? 0xFFFFC53D
