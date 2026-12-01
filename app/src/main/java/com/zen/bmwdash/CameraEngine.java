@@ -468,7 +468,7 @@ final class CameraEngine {
                         && lamp.cy >= ours.top - 0.02f && lamp.cy <= ours.bottom + 0.02f;
                 if (ours == null || inOurs || read == SignalColor.NONE) read = lamp.color;
             }
-            int light = signalState.update(read, t);
+            int light = signalState.update(read, t, speed);
             if (!reading && t - readAt >= Pace.signMs(heat, speed)) readSigns(frame, horizon, t);
             if (t - focusAt >= 250) focusPicture(frame, tracks, ours, light, t);
             if (ahead != null && ahead.hits >= 5) {

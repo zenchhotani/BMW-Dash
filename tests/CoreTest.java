@@ -421,6 +421,39 @@ public class CoreTest {
             LimitGate fcLate = new LimitGate(); fcLate.accept(24.6, fcMap, 1000);
             check("a second read too fcLate starts over", !fcLate.accept(24.6, fcMap, 40000));
         }
+        {
+            // yellow turns red only while we are stopped or crawling
+            SignalState ssA = new SignalState();
+            for (int i = 0; i < 4; i++) ssA.update(SignalColor.RED, 1000 + i * 100, 0);
+            int ssGot = 0;
+            for (int i = 0; i < 4; i++) ssGot = ssA.update(SignalColor.YELLOW, 2000 + i * 100, 0);
+            check("yellow right after red, stopped, is red", ssGot == SignalColor.RED);
+            SignalState ssB = new SignalState();
+            for (int i = 0; i < 4; i++) ssB.update(SignalColor.RED, 1000 + i * 100, 12);
+            for (int i = 0; i < 4; i++) ssGot = ssB.update(SignalColor.YELLOW, 2000 + i * 100, 12);
+            check("yellow after red at speed stays yellow", ssGot == SignalColor.YELLOW);
+            SignalState ssC = new SignalState();
+            for (int i = 0; i < 80; i++) ssGot = ssC.update(SignalColor.YELLOW, 1000 + i * 100, 15);
+            check("a long yellow at speed is not made red", ssGot == SignalColor.YELLOW);
+            SignalState ssD = new SignalState();
+            for (int i = 0; i < 80; i++) ssGot = ssD.update(SignalColor.YELLOW, 1000 + i * 100, 0);
+            check("a long yellow while stopped is red", ssGot == SignalColor.RED);
+            // a single red lamp is found; a crowd of red dots (a speed board) is not
+            int lw = 160, lh = 90;
+            int[] lampPx = new int[lw * lh]; java.util.Arrays.fill(lampPx, 0xFF101010);
+            for (int y = 20; y < 23; y++) for (int x = 80; x < 83; x++) lampPx[y * lw + x] = 0xFFFF2020;
+            LampFinder lf1 = new LampFinder();
+            LampFinder.Lamp lampGot = null;
+            for (int i = 0; i < 4; i++) lampGot = lf1.find(lampPx, lw, lh, 0.6f, 0.5f, new ArrayList<float[]>());
+            check("a single red lamp is found", lampGot != null && lampGot.confirmed && lampGot.color == SignalColor.RED);
+            int[] boardPx = new int[lw * lh]; java.util.Arrays.fill(boardPx, 0xFF101010);
+            for (int gy = 0; gy < 4; gy++) for (int gx = 0; gx < 6; gx++)
+                for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) boardPx[(18 + gy * 5 + y) * lw + 62 + gx * 5 + x] = 0xFFFF2020;
+            LampFinder lf2 = new LampFinder();
+            LampFinder.Lamp boardGot = null;
+            for (int i = 0; i < 6; i++) boardGot = lf2.find(boardPx, lw, lh, 0.6f, 0.5f, new ArrayList<float[]>());
+            check("a crowd of red dots is not a traffic light", boardGot == null || !boardGot.confirmed);
+        }
         System.out.println(fails + " failures"); System.exit(fails == 0 ? 0 : 1);
     }
 }

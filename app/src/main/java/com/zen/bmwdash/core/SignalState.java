@@ -14,8 +14,18 @@ public final class SignalState {
     private int shown, candidate, count, lastSolid;
     private long candidateAt, supportedAt, yellowSince = -1, lastSolidAt;
 
-    /** @param read this frame's colour, or NONE when no light could be read */
-    public int update(int read, long t) {
+    /** below this speed (m/s) we are stopped or crawling at the light, where a "yellow" after a red is a red */
+    public static final double SLOW = 3.0;
+
+    /** same as {@link #update(int, long, double)} for a car that is standing still */
+    public int update(int read, long t) { return update(read, t, 0); }
+
+    /**
+     * @param read  this frame's colour, or NONE when no light could be read
+     * @param speed our speed in m/s. A yellow is only turned into red while we are stopped or crawling: at
+     *              speed the same reading is as likely an amber speed board, turn signal or street lamp.
+     */
+    public int update(int read, long t, double speed) {
         if (read != SignalColor.NONE) {
             if (read != candidate || t - candidateAt > 1200) count = 0;
             candidate = read;
@@ -29,8 +39,9 @@ public final class SignalState {
 
         if (shown == SignalColor.YELLOW) {
             if (yellowSince < 0) yellowSince = t;
+            boolean slow = speed < SLOW;
             boolean afterRed = lastSolid == SignalColor.RED && t - lastSolidAt < AFTER_RED;
-            if (afterRed || t - yellowSince > YELLOW_MAX) return SignalColor.RED;
+            if (slow && (afterRed || t - yellowSince > YELLOW_MAX)) return SignalColor.RED;
             return SignalColor.YELLOW;
         }
         yellowSince = -1;

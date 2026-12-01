@@ -34,6 +34,8 @@ public final class LampFinder {
         byte[] mark = new byte[bw * bh];
         for (int y = y0; y <= y1; y++)
             for (int x = x0; x <= x1; x++) mark[(y - y0) * bw + (x - x0)] = (byte) lampColor(px[y * w + x]);
+        // the flood below clears marks as it goes: keep the picture of every lit pixel for the crowd check
+        final byte[] lit = mark.clone();
 
         Lamp best = null;
         float bestScore = 0;
@@ -67,6 +69,8 @@ public final class LampFinder {
             if (round < 0.6f || round > 1.7f || fill < 0.55f) continue;
             float cx = x0 + sx / (float) area, cy = y0 + sy / (float) area;
             if (insideCar(cars, cx / w, cy / h)) continue;
+            // one lamp stands alone; digits on a speed board, lettering and strings of lights are crowds of lit pixels
+            if (crowded(lit, bw, bh, minX, minY, maxX, maxY, color, area)) continue;
             if (!darkAround(px, w, h, x0 + minX, y0 + minY, x0 + maxX, y0 + maxY)) continue;
             if (letteredFace(px, w, h, x0 + minX, y0 + minY, x0 + maxX, y0 + maxY)) continue;
             float score = area * (1f - 2.5f * Math.abs(cx / w - center));
@@ -94,6 +98,18 @@ public final class LampFinder {
         if (cars == null) return false;
         for (float[] c : cars) if (x >= c[0] - 0.01f && x <= c[2] + 0.01f && y >= c[1] - 0.01f && y <= c[3] + 0.01f) return true;
         return false;
+    }
+
+    /** many more lit pixels of the same colour close around the blob than the blob itself holds */
+    private static boolean crowded(byte[] lit, int bw, int bh, int minX, int minY, int maxX, int maxY, int color, int area) {
+        int half = Math.max(10, Math.max(maxX - minX + 1, maxY - minY + 1) * 8);
+        int near = 0;
+        for (int y = Math.max(0, minY - half); y <= Math.min(bh - 1, maxY + half); y++)
+            for (int x = Math.max(0, minX - half); x <= Math.min(bw - 1, maxX + half); x++) {
+                if (x >= minX && x <= maxX && y >= minY && y <= maxY) continue;
+                if (lit[y * bw + x] == color) near++;
+            }
+        return near >= 16 && near > area * 4;
     }
 
     /** a lit lamp sits in a dark housing; sky, signs and paint do not */
