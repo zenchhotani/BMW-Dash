@@ -37,8 +37,8 @@ public final class LampFinder {
         // the flood below clears marks as it goes: keep the picture of every lit pixel for the crowd check
         final byte[] lit = mark.clone();
 
-        Lamp best = null;
-        float bestScore = 0;
+        // every lamp-shaped blob that passes the first checks; the best is chosen after the pair check
+        java.util.List<float[]> cands = new java.util.ArrayList<>();
         int[] stack = new int[256];
         for (int i = 0; i < mark.length; i++) {
             int color = mark[i];
@@ -73,10 +73,39 @@ public final class LampFinder {
             if (crowded(lit, bw, bh, minX, minY, maxX, maxY, color, area)) continue;
             if (!darkAround(px, w, h, x0 + minX, y0 + minY, x0 + maxX, y0 + maxY)) continue;
             if (letteredFace(px, w, h, x0 + minX, y0 + minY, x0 + maxX, y0 + maxY)) continue;
-            float score = area * (1f - 2.5f * Math.abs(cx / w - center));
-            if (score > bestScore) { bestScore = score; best = new Lamp(color, cx / w, cy / h, false); }
+            // {colour, x, y, diameter in px, area}
+            cands.add(new float[]{color, cx, cy, Math.max(blobW, blobH), area});
+        }
+        Lamp best = null;
+        float bestScore = 0;
+        for (float[] c : cands) {
+            int color = (int) c[0];
+            float diam = c[3];
+            // a red lamp with a twin beside it at the same height is the pair of tail lights of a car
+            if (color == SignalColor.RED && hasTwin(cands, c)) continue;
+            // how far across the road, from how big the lamp looks: a lamp for another road is not ours
+            float across = Math.abs(c[1] / w - center) * LAMP_METRES / Math.max(0.004f, diam / w);
+            if (across > SignalPicker.MAX_ACROSS * 1.3f) continue;
+            float score = c[4] * (1f - 2.5f * Math.abs(c[1] / w - center));
+            if (score > bestScore) { bestScore = score; best = new Lamp(color, c[1] / w, c[2] / h, false); }
         }
         return remember(best);
+    }
+
+    /** a traffic lamp lens is about this wide, in metres */
+    static final float LAMP_METRES = 0.28f;
+
+    /** another red blob of about the same size, level with this one and a car's width of tail lamps away */
+    private static boolean hasTwin(java.util.List<float[]> cands, float[] c) {
+        for (float[] o : cands) {
+            if (o == c || (int) o[0] != (int) c[0]) continue;
+            float d = Math.max(c[3], o[3]), ratio = c[3] / Math.max(1f, o[3]);
+            if (ratio < 0.5f || ratio > 2f) continue;
+            if (Math.abs(o[2] - c[2]) > 0.8f * d + 1.5f) continue;
+            float gap = Math.abs(o[1] - c[1]);
+            if (gap >= 3f * d && gap <= 14f * d) return true;
+        }
+        return false;
     }
 
     /** a lamp counts once it has stayed in place and colour for three looks (five for green) */
@@ -96,7 +125,12 @@ public final class LampFinder {
 
     private static boolean insideCar(List<float[]> cars, float x, float y) {
         if (cars == null) return false;
-        for (float[] c : cars) if (x >= c[0] - 0.01f && x <= c[2] + 0.01f && y >= c[1] - 0.01f && y <= c[3] + 0.01f) return true;
+        for (float[] c : cars) {
+            float cw = c[2] - c[0], ch = c[3] - c[1];
+            // a margin all round: tail lamps, brake lights and glare sit on or just outside a car's box
+            if (x >= c[0] - Math.max(0.01f, 0.15f * cw) && x <= c[2] + Math.max(0.01f, 0.15f * cw)
+                    && y >= c[1] - Math.max(0.01f, 0.10f * ch) && y <= c[3] + 0.01f) return true;
+        }
         return false;
     }
 

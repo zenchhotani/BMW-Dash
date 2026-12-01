@@ -275,8 +275,8 @@ public class CoreTest {
         Tracker tg = new Tracker(); tg.ego = 0; Track go = null;
         for (int ms = 0; ms <= 2000; ms += 130) { List<Track> o = tg.update(List.of(seen(0f, 8 + 4 * ms / 1000f)), ms, null); go = o.isEmpty() ? null : o.get(0); }
         check("car pulling away while we wait", go != null && go.motion == Track.MOVING);
-        Track side = new Track(); side.id = 1; side.label = "traffic light"; side.left = .8f; side.right = .84f; side.top = .2f; side.bottom = .3f;
-        Track mid = new Track(); mid.id = 2; mid.label = "traffic light"; mid.left = .52f; mid.right = .54f; mid.top = .2f; mid.bottom = .28f;
+        Track side = new Track(); side.hits = 5; side.id = 1; side.label = "traffic light"; side.left = .8f; side.right = .84f; side.top = .2f; side.bottom = .3f;
+        Track mid = new Track(); mid.hits = 5; mid.id = 2; mid.label = "traffic light"; mid.left = .52f; mid.right = .54f; mid.top = .2f; mid.bottom = .28f;
         check("our light only", new SignalPicker().pick(List.of(side, mid), .5f, .5f, 1920) == mid && !side.ours);
         SignReader sr = new SignReader();
         List<SignReader.Line> sign = List.of(new SignReader.Line("SPEED", 10, 10, 60, 22), new SignReader.Line("LIMIT", 12, 24, 58, 36), new SignReader.Line("15", 20, 40, 50, 66));
@@ -453,6 +453,46 @@ public class CoreTest {
             LampFinder.Lamp boardGot = null;
             for (int i = 0; i < 6; i++) boardGot = lf2.find(boardPx, lw, lh, 0.6f, 0.5f, new ArrayList<float[]>());
             check("a crowd of red dots is not a traffic light", boardGot == null || !boardGot.confirmed);
+        }
+        {
+            // lights that cannot be ours
+            Track sgNear = new Track(); sgNear.id = 11; sgNear.label = "traffic light"; sgNear.hits = 6;
+            sgNear.left = .50f; sgNear.right = .52f; sgNear.top = .20f; sgNear.bottom = .27f;
+            check("steady central light is plausible", SignalPicker.plausible(sgNear, List.of(sgNear), .5f, .5f, 1920));
+            Track sgAcross = new Track(); sgAcross.id = 12; sgAcross.label = "traffic light"; sgAcross.hits = 6;
+            sgAcross.left = .70f; sgAcross.right = .715f; sgAcross.top = .20f; sgAcross.bottom = .26f;
+            check("a light far across the road is not ours", !SignalPicker.plausible(sgAcross, List.of(sgAcross), .5f, .5f, 1920));
+            Track sgNew = new Track(); sgNew.id = 13; sgNew.label = "traffic light"; sgNew.hits = 1;
+            sgNew.left = .50f; sgNew.right = .52f; sgNew.top = .20f; sgNew.bottom = .27f;
+            check("a light seen once is not trusted", !SignalPicker.plausible(sgNew, List.of(sgNew), .5f, .5f, 1920));
+            Track sgLow = new Track(); sgLow.id = 14; sgLow.label = "traffic light"; sgLow.hits = 6;
+            sgLow.left = .50f; sgLow.right = .52f; sgLow.top = .48f; sgLow.bottom = .52f;
+            check("a red lamp at the horizon is not a signal", !SignalPicker.plausible(sgLow, List.of(sgLow), .5f, .5f, 1920));
+            Track sgCar = new Track(); sgCar.id = 15; sgCar.label = "car"; sgCar.hits = 6;
+            sgCar.left = .44f; sgCar.right = .60f; sgCar.top = .33f; sgCar.bottom = .44f;
+            Track sgTail = new Track(); sgTail.id = 16; sgTail.label = "traffic light"; sgTail.hits = 6;
+            sgTail.left = .45f; sgTail.right = .47f; sgTail.top = .32f; sgTail.bottom = .36f;
+            check("a lamp on a car is not a signal", !SignalPicker.plausible(sgTail, List.of(sgTail, sgCar), .5f, .5f, 1920));
+            // a lamp pair the width of a car is tail lights; one lamp alone is a signal
+            int lw2 = 160, lh2 = 90;
+            int[] twin = new int[lw2 * lh2]; java.util.Arrays.fill(twin, 0xFF101010);
+            for (int y = 20; y < 23; y++) for (int x = 70; x < 73; x++) twin[y * lw2 + x] = 0xFFFF2020;
+            for (int y = 20; y < 23; y++) for (int x = 88; x < 91; x++) twin[y * lw2 + x] = 0xFFFF2020;
+            LampFinder lfT = new LampFinder(); LampFinder.Lamp twinGot = null;
+            for (int i = 0; i < 5; i++) twinGot = lfT.find(twin, lw2, lh2, 0.6f, 0.5f, new ArrayList<float[]>());
+            check("a level pair of red lamps is a car, not a signal", twinGot == null || !twinGot.confirmed);
+            int[] sgFar = new int[lw2 * lh2]; java.util.Arrays.fill(sgFar, 0xFF101010);
+            for (int y = 20; y < 23; y++) for (int x = 124; x < 127; x++) sgFar[y * lw2 + x] = 0xFFFF2020;
+            LampFinder lfF = new LampFinder(); LampFinder.Lamp farGot = null;
+            for (int i = 0; i < 5; i++) farGot = lfF.find(sgFar, lw2, lh2, 0.6f, 0.5f, new ArrayList<float[]>());
+            check("a lamp far off to the side is not ours", farGot == null || !farGot.confirmed);
+            // a lamp just outside a car's box is still the car's
+            int[] nearCar = new int[lw2 * lh2]; java.util.Arrays.fill(nearCar, 0xFF101010);
+            for (int y = 30; y < 33; y++) for (int x = 85; x < 88; x++) nearCar[y * lw2 + x] = 0xFFFF2020;
+            List<float[]> boxes = new ArrayList<>(); boxes.add(new float[]{0.55f, 0.34f, 0.75f, 0.55f});
+            LampFinder lfN = new LampFinder(); LampFinder.Lamp nearGot = null;
+            for (int i = 0; i < 5; i++) nearGot = lfN.find(nearCar, lw2, lh2, 0.6f, 0.5f, boxes);
+            check("a lamp beside a car's box is the car's", nearGot == null || !nearGot.confirmed);
         }
         System.out.println(fails + " failures"); System.exit(fails == 0 ? 0 : 1);
     }

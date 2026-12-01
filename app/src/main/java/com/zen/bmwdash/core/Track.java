@@ -59,4 +59,5 @@ public final class Track {
         return label.equals("suitcase") || label.equals("chair") || label.equals("backpack") || label.equals("bench");
     }
     public float cx() { return (left + right) / 2f; }
+    public float cy() { return (top + bottom) / 2f; }
 }
