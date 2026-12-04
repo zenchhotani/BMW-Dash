@@ -57,6 +57,8 @@ final class Prefs {
     boolean sharpCamera() { return p.getBoolean("sharpcam", false); }
     /** the lighter detection model: much faster, a little weaker on small far objects */
     boolean fastDetector() { return p.getBoolean("fastdet", false); }
+    /** use a plugged-in USB camera as the picture source; the phone camera stays as the fallback */
+    boolean usbCamera() { return p.getBoolean("usbcam", false); }
     boolean arRoute() { return extra("x_route"); }
     int storageGb() { return p.getInt("gb", 8); }
 

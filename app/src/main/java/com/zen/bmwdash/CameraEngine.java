@@ -16,6 +16,7 @@ import android.provider.MediaStore;
 import android.util.Log;
 import android.util.Size;
 import android.util.SizeF;
+import android.view.SurfaceView;
 
 import androidx.camera.camera2.interop.Camera2CameraInfo;
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop;
@@ -90,6 +91,8 @@ final class CameraEngine {
         void onCarPicture(int id, Bitmap crop, int widthPx);
         /** a close-up of the traffic light or stop sign being read; the listener owns the picture */
         void onFocus(Bitmap crop, String label, int color);
+        /** the picture source changed: a USB camera is now live (with its picture size), or the phone camera is back */
+        void onSource(boolean usb, int width, int height);
     }
 
     private static final String TAG = "CameraEngine", FOLDER = "Movies/BMWDash";
@@ -148,12 +151,35 @@ final class CameraEngine {
 
     CameraEngine(Context c, Prefs p, Listener l) { ctx = c; prefs = p; listener = l; }
 
-    void start(LifecycleOwner owner, PreviewView view, int rotation) {
+    // what is needed to put the phone camera back when a USB camera goes away
+    private ProcessCameraProvider providerRef;
+    private LifecycleOwner ownerRef;
+    private PreviewView viewRef;
+    private int rotationRef;
+    private UsbCamera usb;
+    private volatile boolean usbLive, usbBusy;
+    private boolean usbRecording;
+    private long usbClipStart;
+    private int usbFails;
+    private float phoneFocal = 0.65f;
+
+    void start(LifecycleOwner owner, PreviewView view, int rotation, SurfaceView usbView) {
         worker.execute(this::loadDetector);
+        ownerRef = owner; viewRef = view; rotationRef = rotation;
         com.google.common.util.concurrent.ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(ctx);
         future.addListener(() -> {
-            try { bind(future.get(), owner, view, rotation); }
+            try {
+                providerRef = future.get();
+                bind(providerRef, owner, view, rotation);
+            }
             catch (Exception e) { Log.e(TAG, "camera", e); listener.onError("Camera failed: " + e.getMessage()); }
+            // only when the person turned it on, and only after the phone camera is running as the fallback
+            if (prefs.usbCamera() && usbView != null && providerRef != null) {
+                try {
+                    usb = new UsbCamera(usbView, usbHost);
+                    usb.start();
+                } catch (Throwable e) { Log.e(TAG, "usb camera", e); usb = null; listener.onError("USB camera could not start: " + e.getMessage()); }
+            }
         }, ContextCompat.getMainExecutor(ctx));
     }
 
@@ -270,7 +296,7 @@ final class CameraEngine {
             float[] f = info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
             SizeF s = info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
             if (f != null && f.length > 0 && s != null && s.getWidth() > 0)
-                focalOverLong = f[0] / Math.max(s.getWidth(), s.getHeight());
+                focalOverLong = phoneFocal = f[0] / Math.max(s.getWidth(), s.getHeight());
         } catch (Exception e) { Log.w(TAG, "focal length unavailable", e); }
         if (prefs.autoRecord()) { wantRecording = true; main.postDelayed(this::nextSegment, 1200); }
     }
@@ -358,21 +384,38 @@ final class CameraEngine {
     private void analyze(ImageProxy image) {
         Bitmap frame = null;
         try {
-            if (detector == null) return;
+            if (detector == null || usbLive) return;
             long now = SystemClock.elapsedRealtime();
             if (CarBridge.shown && now - carAt >= 80) shareWithCar(image, now);
             double speed = egoSpeed;
-            if (speed > 1) stillSince = -1; else if (stillSince < 0) stillSince = now;
-            if (now - lookedAt < Pace.detectMs(heat, speed, stillSince < 0 ? 0 : now - stillSince)) return;
-            lookedAt = now;
-            if (lastCycleAt > 0) gapMs = (int) ((gapMs * 3 + (now - lastCycleAt)) / 4);
-            lastCycleAt = now;
+            if (!due(now, speed)) return;
             Bitmap raw = image.toBitmap();
             int deg = image.getImageInfo().getRotationDegrees();
             if (deg != 0) {
                 Matrix m = new Matrix(); m.postRotate(deg);
                 frame = Bitmap.createBitmap(raw, 0, 0, raw.getWidth(), raw.getHeight(), m, true);
             } else frame = raw;
+            process(frame, now, speed);
+        } catch (Exception e) {
+            Log.e(TAG, "analyze", e);
+        } finally {
+            image.close();
+        }
+    }
+
+    /** is it time for another look? pacing follows our speed and the phone's heat */
+    private boolean due(long now, double speed) {
+        if (speed > 1) stillSince = -1; else if (stillSince < 0) stillSince = now;
+        if (now - lookedAt < Pace.detectMs(heat, speed, stillSince < 0 ? 0 : now - stillSince)) return false;
+        lookedAt = now;
+        if (lastCycleAt > 0) gapMs = (int) ((gapMs * 3 + (now - lastCycleAt)) / 4);
+        lastCycleAt = now;
+        return true;
+    }
+
+    /** judges one upright picture, whichever camera it came from */
+    private void process(Bitmap frame, long now, double speed) throws Exception {
+        {
             int w = frame.getWidth(), h = frame.getHeight();
             long t = SystemClock.elapsedRealtime();
             float horizon = prefs.horizon(), center = prefs.center(), hood = prefs.hood();
@@ -491,10 +534,6 @@ final class CameraEngine {
             final LaneState laneNow = laneState.snapshot();
             final float bright = brightness;
             main.post(() -> { if (!closed) { listener.onScene(signalNow, bright, unclear); listener.onVision(tracks, laneNow, fw, fh, rate); } });
-        } catch (Exception e) {
-            Log.e(TAG, "analyze", e);
-        } finally {
-            image.close();
         }
     }
 
@@ -663,14 +702,16 @@ final class CameraEngine {
     // ---- loop recording ----
 
     void toggleRecording() {
-        wantRecording = recording == null;
+        wantRecording = recording == null && !usbRecording;
         if (wantRecording) nextSegment(); else stopSegment();
     }
     /** Protects the current clip from being overwritten. */
-    boolean lockClip() { if (recording == null) return false; lockCurrent = true; return true; }
+    boolean lockClip() { if (recording == null && !usbRecording) return false; lockCurrent = true; return true; }
 
     private void nextSegment() {
-        if (!wantRecording || recording != null || video == null || closed || paused) return;
+        if (!wantRecording || recording != null || usbRecording || closed || paused) return;
+        if (usbLive) { nextUsbSegment(); return; }
+        if (video == null) return;
         worker.execute(this::prune);
         String name = "DASH_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
         ContentValues v = new ContentValues();
@@ -706,7 +747,10 @@ final class CameraEngine {
         }
     }
 
-    private void stopSegment() { if (recording != null) recording.stop(); }
+    private void stopSegment() {
+        if (recording != null) recording.stop();
+        if (usbRecording && usb != null) usb.stopClip();
+    }
     void pause() { paused = true; stopSegment(); }
     void resume() { paused = false; if (wantRecording) main.postDelayed(this::nextSegment, 1200); }
 
@@ -742,7 +786,117 @@ final class CameraEngine {
         } catch (Exception e) { Log.w(TAG, "prune", e); }
     }
 
+    // ---- USB camera ----
+
+    private final UsbCamera.Host usbHost = new UsbCamera.Host() {
+        @Override public void onUsbFrame(java.nio.ByteBuffer rgbx, int w, int h) { offerUsb(rgbx, w, h); }
+        @Override public void onUsbLive(int w, int h) { main.post(() -> usbLiveNow(w, h)); }
+        @Override public void onUsbLost(String why) { main.post(() -> usbLostNow(why)); }
+    };
+
+    /** a frame from the USB camera: judged only when it is time for a look and the last look is done */
+    private void offerUsb(java.nio.ByteBuffer buf, int w, int h) {
+        if (!usbLive || closed || detector == null || usbBusy || buf == null || buf.capacity() < w * h * 4) return;
+        long now = SystemClock.elapsedRealtime();
+        double speed = egoSpeed;
+        if (!due(now, speed)) return;
+        final Bitmap bmp;
+        try {
+            bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            buf.rewind();
+            bmp.copyPixelsFromBuffer(buf);
+            bmp.setHasAlpha(false);
+        } catch (Throwable e) { Log.w(TAG, "usb frame", e); return; }
+        usbBusy = true;
+        worker.execute(() -> {
+            try { process(bmp, now, speed); }
+            catch (Exception e) { Log.e(TAG, "usb analyze", e); }
+            finally { usbBusy = false; }
+        });
+    }
+
+    /** the first picture arrived: the USB camera takes over and the phone camera is released */
+    private void usbLiveNow(int w, int h) {
+        if (closed || usb == null || usbLive) return;
+        stopSegment();
+        if (providerRef != null) {
+            try { providerRef.unbindAll(); } catch (Exception e) { Log.w(TAG, "unbind", e); }
+        }
+        boundCamera = null; analysis = null; video = null; preview = null; recording = null;
+        usbFails = 0;
+        focalOverLong = 0.55f;
+        usbLive = true;
+        listener.onSource(true, w, h);
+        if (wantRecording) main.postDelayed(this::nextSegment, 800);
+    }
+
+    /** the USB camera is gone or never worked: the phone camera comes back, and recording carries on if it was on */
+    private void usbLostNow(String why) {
+        if (closed) return;
+        boolean was = usbLive;
+        usbLive = false;
+        if (usbRecording) { usbRecording = false; main.removeCallbacks(usbTick); listener.onRecording(false, 0, false); }
+        focalOverLong = phoneFocal;
+        if (was) {
+            listener.onSource(false, 0, 0);
+            boolean wasRecording = wantRecording;
+            try { if (providerRef != null) bind(providerRef, ownerRef, viewRef, rotationRef); }
+            catch (Exception e) { Log.e(TAG, "rebind", e); listener.onError("The phone camera could not restart: " + e.getMessage()); }
+            // bind() starts recording by itself when auto-record is on; keep what the person had chosen
+            wantRecording = wasRecording;
+            if (wasRecording) main.postDelayed(this::nextSegment, 1200);
+        }
+        listener.onError(why + (was ? ". Back on the phone camera." : ". Using the phone camera."));
+    }
+
+    private final Runnable usbTick = new Runnable() {
+        @Override public void run() {
+            if (!usbRecording || closed) return;
+            long ms = SystemClock.elapsedRealtime() - usbClipStart;
+            listener.onRecording(true, ms / 1000, lockCurrent);
+            if (ms >= SEGMENT_MS) { stopSegment(); return; }
+            main.postDelayed(this, 1000);
+        }
+    };
+
+    private void nextUsbSegment() {
+        if (usb == null || !usb.live()) return;
+        worker.execute(this::prune);
+        final String name = "DASH_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.Video.Media.DISPLAY_NAME, name);
+        v.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
+        v.put(MediaStore.Video.Media.RELATIVE_PATH, FOLDER);
+        // claimed now so that two callers cannot both start a clip
+        usbRecording = true;
+        usb.startClip(ctx.getContentResolver(), v, new UsbCamera.Clip() {
+            @Override public void started() {
+                main.post(() -> {
+                    usbFails = 0;
+                    usbClipStart = SystemClock.elapsedRealtime();
+                    main.removeCallbacks(usbTick);
+                    main.post(usbTick);
+                });
+            }
+            @Override public void saved(Uri uri) { main.post(() -> usbClipDone(uri, name, null)); }
+            @Override public void failed(String why) { main.post(() -> usbClipDone(null, name, why)); }
+        });
+    }
+
+    private void usbClipDone(Uri uri, String name, String why) {
+        main.removeCallbacks(usbTick);
+        usbRecording = false;
+        if (uri != null && lockCurrent) rename(uri, "LOCK_" + name);
+        lockCurrent = false;
+        listener.onRecording(false, 0, false);
+        // say so on the first failure and then now and again; a silent dash cam is the worst case
+        if (why != null && (usbFails++ % 5 == 0)) listener.onError("USB camera is not recording: " + why);
+        if (wantRecording && !closed) main.postDelayed(this::nextSegment, why == null ? 150 : 3000);
+    }
+
     void close() {
+        usbLive = false;
+        if (usb != null) { usb.release(); usb = null; }
         closed = true; wantRecording = false; stopSegment();
         if (analysis != null) analysis.clearAnalyzer();
         worker.execute(() -> {

@@ -84,6 +84,8 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
     private GaugeView gauges;
     private OverlayView overlay;
     private PreviewView preview;
+    private android.view.SurfaceView usbView;
+    private int usbW, usbH;
     private FrameLayout cameraPane, mapPane;
     // full camera mode: numbers in the top corners, a close-up window and a way back
     private LinearLayout topStack;
@@ -216,7 +218,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         if (cameraStarted) return;
         cameraStarted = true;
         camera = new CameraEngine(this, prefs, this);
-        preview.post(() -> camera.start(this, preview, rotation()));
+        preview.post(() -> camera.start(this, preview, rotation(), usbView));
     }
 
     @SuppressWarnings("deprecation")
@@ -232,9 +234,14 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
 
         cameraPane = new FrameLayout(this);
         preview = new PreviewView(this);
+        usbView = new android.view.SurfaceView(this);
+        usbView.setVisibility(View.GONE);
         preview.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);
         preview.setScaleType(PreviewView.ScaleType.FILL_CENTER);
         cameraPane.addView(preview, new FrameLayout.LayoutParams(-1, -1));
+        cameraPane.addView(usbView, new FrameLayout.LayoutParams(-1, -1));
+        // a USB picture is cropped to fill the pane in the same way as the phone's, so the boxes line up
+        cameraPane.addOnLayoutChangeListener((paneView, a1, a2, a3, a4, a5, a6, a7, a8) -> fitUsbView());
         overlay = new OverlayView(this);
         cameraPane.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
         roadView = new RoadView(this);
@@ -700,6 +707,24 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
     }
 
     @Override public void onError(String message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }
+
+    @Override public void onSource(boolean usb, int w, int h) {
+        usbW = usb ? w : 0; usbH = usb ? h : 0;
+        usbView.setVisibility(usb ? View.VISIBLE : View.GONE);
+        preview.setVisibility(usb ? View.INVISIBLE : View.VISIBLE);
+        fitUsbView();
+        if (usb) Toast.makeText(this, "USB camera is now the picture source (" + w + "x" + h + ")", Toast.LENGTH_LONG).show();
+    }
+
+    /** the USB picture scaled to cover the pane, centred and cropped like the phone's preview */
+    private void fitUsbView() {
+        if (usbView == null || usbW <= 0 || usbH <= 0) return;
+        int pw = cameraPane.getWidth(), ph = cameraPane.getHeight();
+        if (pw <= 0 || ph <= 0) return;
+        float s = Math.max(pw / (float) usbW, ph / (float) usbH);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Math.round(usbW * s), Math.round(usbH * s), Gravity.CENTER);
+        usbView.setLayoutParams(lp);
+    }
 
     private boolean moving() { return speed > 3; }
 
@@ -1497,6 +1522,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         p.addView(contact);
         CheckBox clean = check(p, "Clean screen: small alerts, messages fade, buttons hide while moving (tap the picture to show them)", prefs.cleanScreen());
         CheckBox fast = check(p, "Fast detector: about 3 times quicker looks, a little weaker on small, far objects (applies after restarting the app)", prefs.fastDetector());
+        CheckBox usbCam = check(p, "USB camera (experimental): use a plugged-in USB camera instead of the phone camera. The phone camera takes over if the USB one stops (applies after restarting the app)", prefs.usbCamera());
         CheckBox sharp = check(p, "Sharper night picture (experimental, applies after restarting the app; can slow the preview)", prefs.sharpCamera());
         CheckBox mph = check(p, "Miles per hour", prefs.mph());
         CheckBox voice = check(p, "Spoken alerts and directions", prefs.voice());
@@ -1515,7 +1541,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         new AlertDialog.Builder(this).setTitle("Setup").setView(s).setPositiveButton("Save", (d, w) -> {
             int g = 8;
             try { g = Math.max(1, Math.min(200, Integer.parseInt(gb.getText().toString().trim()))); } catch (NumberFormatException ignored) { }
-            prefs.edit().putBoolean("clean", clean.isChecked()).putBoolean("sharpcam", sharp.isChecked()).putBoolean("fastdet", fast.isChecked()).apply();
+            prefs.edit().putBoolean("clean", clean.isChecked()).putBoolean("sharpcam", sharp.isChecked()).putBoolean("fastdet", fast.isChecked()).putBoolean("usbcam", usbCam.isChecked()).apply();
             showViewMode(); showExtrasLabel();
             prefs.edit().putString("tomtom", key.getText().toString().trim()).putBoolean("mph", mph.isChecked())
                     .putBoolean("voice", voice.isChecked()).putBoolean("autorec", auto.isChecked())

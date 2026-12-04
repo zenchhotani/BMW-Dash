@@ -44,6 +44,8 @@ dependencies {
     implementation 'com.google.mlkit:text-recognition:16.0.1'
     implementation 'androidx.car.app:app:1.4.0'
     implementation 'androidx.lifecycle:lifecycle-common:2.8.7'
+    // USB (UVC) camera support, used only when turned on in Setup
+    implementation 'com.herohan:UVCAndroid:1.0.12'
 }
 
 // The object-detection model (Apache 2.0, from Google MediaPipe) is fetched at build time.
