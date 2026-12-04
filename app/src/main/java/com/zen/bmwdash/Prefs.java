@@ -58,6 +58,8 @@ final class Prefs {
     /** the lighter detection model: much faster, a little weaker on small far objects */
     boolean fastDetector() { return p.getBoolean("fastdet", false); }
     /** use a plugged-in USB camera as the picture source; the phone camera stays as the fallback */
+    /** run the USB camera at 1080p, for sharper far-off lights and signs while stopped */
+    boolean usbHd() { return p.getBoolean("usbhd", false); }
     boolean usbCamera() { return p.getBoolean("usbcam", false); }
     boolean arRoute() { return extra("x_route"); }
     int storageGb() { return p.getInt("gb", 8); }

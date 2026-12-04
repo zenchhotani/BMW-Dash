@@ -176,7 +176,7 @@ final class CameraEngine {
             // only when the person turned it on, and only after the phone camera is running as the fallback
             if (prefs.usbCamera() && usbView != null && providerRef != null) {
                 try {
-                    usb = new UsbCamera(usbView, usbHost);
+                    usb = new UsbCamera(usbView, usbHost, prefs.usbHd());
                     usb.start();
                 } catch (Throwable e) { Log.e(TAG, "usb camera", e); usb = null; listener.onError("USB camera could not start: " + e.getMessage()); }
             }
@@ -395,7 +395,7 @@ final class CameraEngine {
                 Matrix m = new Matrix(); m.postRotate(deg);
                 frame = Bitmap.createBitmap(raw, 0, 0, raw.getWidth(), raw.getHeight(), m, true);
             } else frame = raw;
-            process(frame, now, speed);
+            process(frame, now, speed, null);
         } catch (Exception e) {
             Log.e(TAG, "analyze", e);
         } finally {
@@ -414,9 +414,12 @@ final class CameraEngine {
     }
 
     /** judges one upright picture, whichever camera it came from */
-    private void process(Bitmap frame, long now, double speed) throws Exception {
+    private void process(Bitmap frame, long now, double speed, Bitmap hi) throws Exception {
         {
             int w = frame.getWidth(), h = frame.getHeight();
+            // standing still, far-off lights and signs are read from the sharper full-size picture when there is one
+            final Bitmap sharp = hi != null && speed < 1 ? hi : frame;
+            final int sw = sharp.getWidth(), sh = sharp.getHeight();
             long t = SystemClock.elapsedRealtime();
             float horizon = prefs.horizon(), center = prefs.center(), hood = prefs.hood();
 
@@ -492,11 +495,11 @@ final class CameraEngine {
                 if (age <= 1200) {
                     float pad = age == 0 ? 0f : 0.25f;
                     float bwf = ours.right - ours.left, bhf = ours.bottom - ours.top;
-                    int x = clamp((int) ((ours.left - bwf * pad) * w), 0, w - 2), y = clamp((int) ((ours.top - bhf * pad) * h), 0, h - 2);
-                    int bw = clamp((int) (bwf * (1 + 2 * pad) * w), 1, w - x), bh = clamp((int) (bhf * (1 + 2 * pad) * h), 1, h - y);
+                    int x = clamp((int) ((ours.left - bwf * pad) * sw), 0, sw - 2), y = clamp((int) ((ours.top - bhf * pad) * sh), 0, sh - 2);
+                    int bw = clamp((int) (bwf * (1 + 2 * pad) * sw), 1, sw - x), bh = clamp((int) (bhf * (1 + 2 * pad) * sh), 1, sh - y);
                     int[] lp = new int[bw * bh];
                     // the untouched frame: night brightening would wash the lamp colour out
-                    frame.getPixels(lp, 0, bw, x, y, bw, bh);
+                    sharp.getPixels(lp, 0, bw, x, y, bw, bh);
                     read = SignalColor.classify(lp, bw, bh);
                     if (age == 0 || read != SignalColor.NONE) lampColors.put(ours.id, read);
                 }
@@ -512,8 +515,8 @@ final class CameraEngine {
                 if (ours == null || inOurs || read == SignalColor.NONE) read = lamp.color;
             }
             int light = signalState.update(read, t, speed);
-            if (!reading && t - readAt >= Pace.signMs(heat, speed)) readSigns(frame, horizon, t);
-            if (t - focusAt >= 250) focusPicture(frame, tracks, ours, light, t);
+            if (!reading && t - readAt >= Pace.signMs(heat, speed)) readSigns(sharp, horizon, t);
+            if (t - focusAt >= 250) focusPicture(sharp, tracks, ours, light, t);
             if (ahead != null && ahead.hits >= 5) {
                 float bw = ahead.right - ahead.left, bh = ahead.bottom - ahead.top;
                 int x = clamp((int) ((ahead.left - bw * 0.08f) * w), 0, w - 2), y = clamp((int) ((ahead.top - bh * 0.08f) * h), 0, h - 2);
@@ -800,16 +803,21 @@ final class CameraEngine {
         long now = SystemClock.elapsedRealtime();
         double speed = egoSpeed;
         if (!due(now, speed)) return;
-        final Bitmap bmp;
+        final Bitmap bmp, full;
         try {
-            bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Bitmap whole = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             buf.rewind();
-            bmp.copyPixelsFromBuffer(buf);
-            bmp.setHasAlpha(false);
+            whole.copyPixelsFromBuffer(buf);
+            whole.setHasAlpha(false);
+            if (w > 1280) {
+                // the AI works on the same 1280-wide picture as ever; the full-size one is kept only while we stand still
+                bmp = Bitmap.createScaledBitmap(whole, 1280, Math.max(1, h * 1280 / w), true);
+                if (speed < 1) full = whole; else { full = null; whole.recycle(); }
+            } else { bmp = whole; full = null; }
         } catch (Throwable e) { Log.w(TAG, "usb frame", e); return; }
         usbBusy = true;
         worker.execute(() -> {
-            try { process(bmp, now, speed); }
+            try { process(bmp, now, speed, full); }
             catch (Exception e) { Log.e(TAG, "usb analyze", e); }
             finally { usbBusy = false; }
         });
@@ -826,7 +834,8 @@ final class CameraEngine {
         usbFails = 0;
         focalOverLong = 0.55f;
         usbLive = true;
-        listener.onSource(true, w, h);
+        // the picture the screen and the AI use is never wider than 1280, however sharp the camera runs
+        listener.onSource(true, Math.min(w, 1280), w > 1280 ? Math.max(1, h * 1280 / w) : h);
         if (wantRecording) main.postDelayed(this::nextSegment, 800);
     }
 

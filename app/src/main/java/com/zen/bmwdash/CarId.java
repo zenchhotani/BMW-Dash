@@ -23,7 +23,8 @@ import java.util.concurrent.Executors;
 
 /**
  * Make and model of the car ahead, from a vision AI using the driver's own key:
- * Google Gemini, or Claude when the key starts with "sk-ant-". Only a crop of the car is sent.
+ * NVIDIA (a key starting "nvapi-", the recommended free choice), Claude ("sk-ant-") or Google Gemini.
+ * Only a crop of the car is sent.
  */
 final class CarId {
     static final class Result {
@@ -83,15 +84,15 @@ final class CarId {
                 float s = Math.min(1f, 512f / Math.max(crop.getWidth(), crop.getHeight()));
                 Bitmap small = s < 1 ? Bitmap.createScaledBitmap(crop, Math.round(crop.getWidth() * s), Math.round(crop.getHeight() * s), true) : crop;
                 ByteArrayOutputStream jpg = new ByteArrayOutputStream();
-                small.compress(Bitmap.CompressFormat.JPEG, 85, jpg);
+                small.compress(Bitmap.CompressFormat.JPEG, key.startsWith("nvapi-") ? 75 : 85, jpg);
                 String data = Base64.encodeToString(jpg.toByteArray(), Base64.NO_WRAP);
-                r = parse(key.startsWith("sk-ant-") ? claude(key, data) : gemini(key, data));
+                r = parse(key.startsWith("nvapi-") ? nvidia(key, data) : key.startsWith("sk-ant-") ? claude(key, data) : gemini(key, data));
                 problem = "";
             } catch (Exception e) {
                 String m = String.valueOf(e.getMessage());
                 Log.w("CarId", m);
                 boolean refused = m.contains("HTTP 400") || m.contains("HTTP 401") || m.contains("HTTP 403");
-                problem = refused ? "AI key was rejected" : m.contains("HTTP 429") ? "AI limit reached, pausing" : "Car lookup failed";
+                problem = m.contains("no vision model") ? "This NVIDIA key has no vision model" : refused ? "AI key was rejected" : m.contains("HTTP 429") ? "AI limit reached, pausing" : "Car lookup failed";
                 synchronized (this) { nextAsk = SystemClock.elapsedRealtime() + (refused ? 300_000 : 60_000); }
             }
             Result result = r;
@@ -135,6 +136,42 @@ final class CarId {
         for (int i = 0; i < c.length(); i++)
             if ("text".equals(c.getJSONObject(i).optString("type"))) return c.getJSONObject(i).getString("text");
         throw new IOException("no answer");
+    }
+
+    /** vision models on NVIDIA's free API, best first; a key that cannot use one is tried on the next */
+    private static final String[] NVIDIA_MODELS = {
+            "meta/llama-3.2-90b-vision-instruct", "meta/llama-3.2-11b-vision-instruct",
+            "nvidia/llama-3.1-nemotron-nano-vl-8b-v1", "microsoft/phi-3.5-vision-instruct", "google/gemma-4-31b-it"};
+    /** the model that last worked for this key, so later asks go straight to it */
+    private static volatile String nvidiaModel = "";
+
+    private static String nvidia(String key, String data) throws Exception {
+        JSONArray content = new JSONArray()
+                .put(new JSONObject().put("type", "text").put("text", PROMPT))
+                .put(new JSONObject().put("type", "image_url").put("image_url",
+                        new JSONObject().put("url", "data:image/jpeg;base64," + data)));
+        java.util.List<String> order = new java.util.ArrayList<>();
+        if (!nvidiaModel.isEmpty()) order.add(nvidiaModel);
+        for (String m : NVIDIA_MODELS) if (!order.contains(m)) order.add(m);
+        IOException last = null;
+        for (String model : order) {
+            JSONObject body = new JSONObject().put("model", model).put("max_tokens", 200).put("temperature", 0.2)
+                    .put("stream", false).put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", content)));
+            try {
+                String text = new JSONObject(post("https://integrate.api.nvidia.com/v1/chat/completions", body.toString(),
+                        "Authorization", "Bearer " + key, "Accept", "application/json"))
+                        .getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
+                nvidiaModel = model;
+                return text;
+            } catch (IOException e) {
+                last = e;
+                String m = String.valueOf(e.getMessage());
+                // a wrong key stops here; a model this key may not use, or one that is gone, moves on to the next
+                if (m.contains("HTTP 401") || m.contains("HTTP 429")) throw e;
+                if (model.equals(nvidiaModel)) nvidiaModel = "";
+            }
+        }
+        throw new IOException("no vision model for this key (" + (last == null ? "" : last.getMessage()) + ")");
     }
 
     private static String gemini(String key, String data) throws Exception {

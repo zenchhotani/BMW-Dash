@@ -51,7 +51,9 @@ final class UsbCamera {
     }
 
     /** picture sizes to try, in order; a camera that stalls at one is retried at the next */
-    private static final int[][] SIZES = {{1280, 720}, {960, 540}, {640, 480}};
+    private static final int[][] STANDARD = {{1280, 720}, {960, 540}, {640, 480}};
+    private static final int[][] SHARP = {{1920, 1080}, {1280, 720}, {960, 540}, {640, 480}};
+    private final int[][] SIZES;
 
     private final Host host;
     private final SurfaceView view;
@@ -67,7 +69,7 @@ final class UsbCamera {
     private UsbDevice device;
     private int width, height;
 
-    UsbCamera(SurfaceView view, Host host) { this.view = view; this.host = host; }
+    UsbCamera(SurfaceView view, Host host, boolean sharp) { this.view = view; this.host = host; SIZES = sharp ? SHARP : STANDARD; }
 
     void start() {
         view.getHolder().addCallback(new SurfaceHolder.Callback() {
