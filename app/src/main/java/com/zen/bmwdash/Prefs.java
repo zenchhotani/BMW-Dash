@@ -58,6 +58,16 @@ final class Prefs {
     /** the lighter detection model: much faster, a little weaker on small far objects */
     boolean fastDetector() { return p.getBoolean("fastdet", false); }
     /** use a plugged-in USB camera as the picture source; the phone camera stays as the fallback */
+    /** the NVIDIA vision models found working for this key, fastest first; empty when the key has changed since */
+    java.util.List<String> nvModels(String key) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (p.getInt("nvtag", 0) != key.hashCode()) return out;
+        for (String m : p.getString("nvmodels", "").split("\n")) if (!m.trim().isEmpty()) out.add(m.trim());
+        return out;
+    }
+    void setNvModels(String key, java.util.List<String> models) {
+        p.edit().putInt("nvtag", key.hashCode()).putString("nvmodels", android.text.TextUtils.join("\n", models)).apply();
+    }
     /** run the USB camera at 1080p, for sharper far-off lights and signs while stopped */
     boolean usbHd() { return p.getBoolean("usbhd", false); }
     boolean usbCamera() { return p.getBoolean("usbcam", false); }

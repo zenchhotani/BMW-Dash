@@ -1515,6 +1515,15 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         p.addView(Ui.text(this, "AI key for car make and model. A free NVIDIA key (build.nvidia.com, starts nvapi-), a Claude key (sk-ant-\u2026) or a Google Gemini key. A photo of the car ahead is sent to that service.", 12, Ui.DIM, false));
         EditText ai = secret(prefs.aiKey(), "Paste AI key");
         p.addView(ai);
+        TextView nvStatus = Ui.text(this, prefs.nvModels(prefs.aiKey()).isEmpty() ? "" : "Using NVIDIA model " + prefs.nvModels(prefs.aiKey()).get(0), 12, Ui.GREEN, false);
+        p.addView(Ui.button(this, "Load NVIDIA models, test and keep the right one", Ui.GREEN, () -> {
+            // the key typed above is used straight away, as in Zenmazon
+            String typed = ai.getText().toString().trim();
+            prefs.edit().putString("aikey", typed).apply();
+            carId.reset();
+            carId.pickNvidiaModel((text, good) -> runOnUiThread(() -> { nvStatus.setText(text); nvStatus.setTextColor(good ? Ui.GREEN : Ui.RED); }));
+        }));
+        p.addView(nvStatus);
         p.addView(Ui.text(this, "Emergency contact phone number", 12, Ui.DIM, false));
         EditText contact = new EditText(this);
         contact.setInputType(InputType.TYPE_CLASS_PHONE);

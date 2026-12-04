@@ -59,7 +59,12 @@ final class CarId {
     /** shown to the driver when the service refuses us */
     volatile String problem = "";
 
-    CarId(Prefs p) { prefs = p; }
+    CarId(Prefs p) {
+        prefs = p;
+        // the models found working for this key last time go first
+        java.util.List<String> saved = p.nvModels(p.aiKey());
+        if (!saved.isEmpty()) { nvidiaModel = saved.get(0); nvidiaKnown = saved; }
+    }
 
     synchronized Result get(int id) { return results.get(id); }
     synchronized void reset() { nextAsk = 0; problem = ""; }
@@ -144,6 +149,8 @@ final class CarId {
             "nvidia/llama-3.1-nemotron-nano-vl-8b-v1", "microsoft/phi-3.5-vision-instruct", "google/gemma-4-31b-it"};
     /** the model that last worked for this key, so later asks go straight to it */
     private static volatile String nvidiaModel = "";
+    /** the models found working for this key, fastest first */
+    private static volatile java.util.List<String> nvidiaKnown = new java.util.ArrayList<>();
 
     private static String nvidia(String key, String data) throws Exception {
         JSONArray content = new JSONArray()
@@ -152,15 +159,12 @@ final class CarId {
                         new JSONObject().put("url", "data:image/jpeg;base64," + data)));
         java.util.List<String> order = new java.util.ArrayList<>();
         if (!nvidiaModel.isEmpty()) order.add(nvidiaModel);
+        for (String m : nvidiaKnown) if (!order.contains(m)) order.add(m);
         for (String m : NVIDIA_MODELS) if (!order.contains(m)) order.add(m);
         IOException last = null;
         for (String model : order) {
-            JSONObject body = new JSONObject().put("model", model).put("max_tokens", 200).put("temperature", 0.2)
-                    .put("stream", false).put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", content)));
             try {
-                String text = new JSONObject(post("https://integrate.api.nvidia.com/v1/chat/completions", body.toString(),
-                        "Authorization", "Bearer " + key, "Accept", "application/json"))
-                        .getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
+                String text = nvidiaAsk(key, model, content);
                 nvidiaModel = model;
                 return text;
             } catch (IOException e) {
@@ -172,6 +176,125 @@ final class CarId {
             }
         }
         throw new IOException("no vision model for this key (" + (last == null ? "" : last.getMessage()) + ")");
+    }
+
+    /** one question to one NVIDIA model; the answer text, or an IOException such as "HTTP 404" */
+    private static String nvidiaAsk(String key, String model, JSONArray content) throws Exception {
+        JSONObject body = new JSONObject().put("model", model).put("max_tokens", 200).put("temperature", 0.2)
+                .put("stream", false).put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", content)));
+        JSONObject msg = new JSONObject(post("https://integrate.api.nvidia.com/v1/chat/completions", body.toString(),
+                "Authorization", "Bearer " + key, "Accept", "application/json"))
+                .getJSONArray("choices").getJSONObject(0).getJSONObject("message");
+        // a few models leave "content" empty and put the words in a reasoning field
+        String text = msg.isNull("content") ? "" : msg.optString("content");
+        if (text.trim().isEmpty() && !msg.isNull("reasoning_content")) text = msg.optString("reasoning_content");
+        return text.replaceAll("(?s)<think>.*?</think>", "");
+    }
+
+    interface Progress { void say(String text, boolean good); }
+
+    /** names that mark a model able to look at pictures, best first (the order Zenmazon uses, plus newer vision models) */
+    private static final String[] VISION_HINTS = {"gemma-3-27b", "gemma-4", "gemma-3-12b", "-vl", "vision", "kimi-k3", "kimi-k2.6",
+            "llama-4", "mistral-large-4", "mistral-large-3", "qwen3.5", "gemma-3-4b", "omni"};
+    private static final String[] NOT_CHAT = {"embed", "rerank", "clip", "retriever", "guard", "safety", "reward", "detector", "pii",
+            "flux", "stable-diffusion", "sdxl", "asr", "tts", "riva", "bge", "parse", "ocr", "segment", "reasoning", "starcoder"};
+
+    /**
+     * The "load keys, test, keep the right one" step, as in Zenmazon: lists the models this NVIDIA key can use,
+     * tries the vision ones on a small test picture and keeps those that answer cleanly, fastest first.
+     */
+    void pickNvidiaModel(Progress say) {
+        final String key = prefs.aiKey();
+        if (!key.startsWith("nvapi-")) { say.say("Paste your NVIDIA key (it starts with nvapi-) first", false); return; }
+        new Thread(() -> {
+            try {
+                say.say("Loading the models your key can use…", true);
+                java.util.List<String> all = new java.util.ArrayList<>();
+                JSONArray data = new JSONObject(get("https://integrate.api.nvidia.com/v1/models", "Authorization", "Bearer " + key)).getJSONArray("data");
+                for (int i = 0; i < data.length(); i++) {
+                    String id = data.getJSONObject(i).optString("id");
+                    String low = id.toLowerCase(java.util.Locale.US);
+                    boolean skip = id.isEmpty();
+                    for (String n : NOT_CHAT) if (low.contains(n)) skip = true;
+                    if (!skip && !all.contains(id)) all.add(id);
+                }
+                java.util.List<String> cands = new java.util.ArrayList<>();
+                for (String hint : VISION_HINTS)
+                    for (String id : all) if (id.toLowerCase(java.util.Locale.US).contains(hint) && !cands.contains(id) && cands.size() < 8) cands.add(id);
+                // the models known to take pictures are tried too, if the key lists them
+                for (String id : NVIDIA_MODELS) if (all.contains(id) && !cands.contains(id) && cands.size() < 10) cands.add(id);
+                if (cands.isEmpty()) { say.say(all.size() + " models found, none that can look at pictures", false); return; }
+                say.say("Testing " + cands.size() + " of " + all.size() + " models…", true);
+
+                // a small test picture: any picture will do, the check is that the model answers in clean JSON
+                Bitmap bmp = Bitmap.createBitmap(256, 160, Bitmap.Config.ARGB_8888);
+                android.graphics.Canvas cv = new android.graphics.Canvas(bmp);
+                cv.drawColor(0xFF8899AA);
+                android.graphics.Paint pt = new android.graphics.Paint();
+                pt.setColor(0xFF222B38); cv.drawRoundRect(40, 60, 216, 120, 16, 16, pt);
+                pt.setColor(0xFF4A6A8A); cv.drawRoundRect(70, 30, 186, 70, 14, 14, pt);
+                pt.setColor(0xFF000000); cv.drawCircle(80, 120, 18, pt); cv.drawCircle(176, 120, 18, pt);
+                ByteArrayOutputStream jpg = new ByteArrayOutputStream();
+                bmp.compress(Bitmap.CompressFormat.JPEG, 80, jpg);
+                JSONArray content = new JSONArray()
+                        .put(new JSONObject().put("type", "text").put("text", PROMPT))
+                        .put(new JSONObject().put("type", "image_url").put("image_url", new JSONObject()
+                                .put("url", "data:image/jpeg;base64," + Base64.encodeToString(jpg.toByteArray(), Base64.NO_WRAP))));
+
+                final double[] secs = new double[cands.size()];
+                final String[] why = new String[cands.size()];
+                java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(cands.size());
+                ExecutorService ex = Executors.newFixedThreadPool(4);
+                for (int i = 0; i < cands.size(); i++) {
+                    final int at = i;
+                    ex.execute(() -> {
+                        long t0 = SystemClock.elapsedRealtime();
+                        try {
+                            parse(nvidiaAsk(key, cands.get(at), content));
+                            secs[at] = (SystemClock.elapsedRealtime() - t0) / 1000.0;
+                        } catch (Exception e) { secs[at] = -1; why[at] = String.valueOf(e.getMessage()); }
+                        done.countDown();
+                    });
+                }
+                done.await(100, java.util.concurrent.TimeUnit.SECONDS);
+                ex.shutdownNow();
+
+                java.util.List<Integer> ok = new java.util.ArrayList<>();
+                for (int i = 0; i < cands.size(); i++) if (secs[i] > 0) ok.add(i);
+                if (ok.isEmpty()) {
+                    String first = why[0] == null ? "no answer" : why[0];
+                    say.say("None of the " + cands.size() + " models answered (" + first + "). Check the key at build.nvidia.com", false);
+                    return;
+                }
+                java.util.Collections.sort(ok, (a, b) -> Double.compare(secs[a], secs[b]));
+                java.util.List<String> keep = new java.util.ArrayList<>();
+                for (int i : ok) keep.add(cands.get(i));
+                prefs.setNvModels(key, keep);
+                nvidiaKnown = keep;
+                nvidiaModel = keep.get(0);
+                say.say("✓ Kept " + keep.get(0).substring(keep.get(0).indexOf('/') + 1) + " (" + String.format(java.util.Locale.US, "%.1f", secs[ok.get(0)])
+                        + " s). " + ok.size() + " of " + cands.size() + " models work", true);
+            } catch (Exception e) {
+                String m = String.valueOf(e.getMessage());
+                say.say(m.contains("HTTP 401") || m.contains("HTTP 403") ? "NVIDIA rejected this key" : "Could not load models: " + m, false);
+            }
+        }).start();
+    }
+
+    private static String get(String url, String... headers) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout(8000); c.setReadTimeout(20000);
+            for (int i = 0; i + 1 < headers.length; i += 2) c.setRequestProperty(headers[i], headers[i + 1]);
+            c.setRequestProperty("Accept", "application/json");
+            if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode());
+            try (InputStream in = c.getInputStream()) {
+                ByteArrayOutputStream b = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                for (int n; (n = in.read(buf)) > 0; ) b.write(buf, 0, n);
+                return b.toString("UTF-8");
+            }
+        } finally { c.disconnect(); }
     }
 
     private static String gemini(String key, String data) throws Exception {
