@@ -20,11 +20,15 @@ final class Prefs {
     boolean chosen(String key) { return p.getBoolean(key, false); }
     boolean carName() { return extra("x_carid"); }
     boolean predict() { return extra("x_predict"); }
+    /** four-step risk level, traffic-slowing warning, predicted paths and the lane-unavailable notice */
+    boolean risk() { return extra("x_risk"); }
+    /** a log of hazards, and a clip kept for each serious one */
+    boolean eventLog() { return p.getBoolean("x_events", false); }
     boolean outlook() { return extra("x_outlook"); }
     /** shows a possible gap between parked cars while driving slowly */
     boolean parking() { return extra("x_parking"); }
     boolean anyExtra() { for (String k : KEYS) if (chosen(k)) return true; return false; }
-    static final String[] KEYS = {"x_carid", "x_predict", "x_3d", "x_route", "x_outlook", "x_radar", "x_traffic", "x_parking"};
+    static final String[] KEYS = {"x_carid", "x_predict", "x_3d", "x_route", "x_outlook", "x_radar", "x_traffic", "x_parking", "x_risk", "x_events"};
     /** fraction of frame height */
     float horizon() { return p.getFloat("horizon", 0.50f); }
     float center() { return p.getFloat("center", 0.50f); }

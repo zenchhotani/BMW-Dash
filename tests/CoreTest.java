@@ -494,6 +494,85 @@ public class CoreTest {
             for (int i = 0; i < 5; i++) nearGot = lfN.find(nearCar, lw2, lh2, 0.6f, 0.5f, boxes);
             check("a lamp beside a car's box is the car's", nearGot == null || !nearGot.confirmed);
         }
+        {
+            // risk level: up at once, down only after a quiet hold
+            Risk rk = new Risk();
+            check("risk starts normal", rk.update(0, 0) == Risk.NORMAL);
+            check("risk rises at once", rk.update(100, Risk.CRITICAL) == Risk.CRITICAL);
+            check("risk holds after the danger passes", rk.update(1000, 0) == Risk.CRITICAL);
+            check("risk steps down after the hold", rk.update(5000, 0) < Risk.CRITICAL);
+            check("risk reaches normal in the end", rk.update(30000, 0) == Risk.NORMAL || rk.update(60000, 0) == Risk.NORMAL);
+            check("advice maps to risk", Risk.fromAdvice(Advisor.DANGER) == Risk.CRITICAL && Risk.fromAdvice(Advisor.WARN) == Risk.WARNING
+                    && Risk.fromAdvice(Advisor.INFO) == Risk.ADVISORY && Risk.fromAdvice(Advisor.GOOD) == Risk.NORMAL);
+
+            // shockwave: two cars ahead both losing speed
+            Shockwave sw = new Shockwave(); Safety.Event swGot = null;
+            for (int i = 0; i < 30; i++) {
+                float other = 25f - i * 0.2f; // 25 down to 19.2 m/s over three seconds
+                Track ta = car(1, 40, 0, other - 25f), tb = car(2, 60, 0.5f, other - 25f);
+                ta.hits = tb.hits = 10;
+                Safety.Event e = sw.update(i * 100L, 25, List.of(ta, tb));
+                if (e != null) swGot = e;
+            }
+            check("two cars slowing ahead is a slowdown", swGot != null && swGot.code.equals("shock"));
+            Shockwave sw1 = new Shockwave(); Safety.Event one = null;
+            for (int i = 0; i < 30; i++) {
+                Track ta = car(1, 40, 0, -(i * 0.2f)); ta.hits = 10;
+                Track tb = car(2, 60, 0.5f, 0f); tb.hits = 10;
+                Safety.Event e = sw1.update(i * 100L, 25, List.of(ta, tb));
+                if (e != null) one = e;
+            }
+            check("one slowing car is left to the car-ahead warnings", one == null);
+            Shockwave swSteady = new Shockwave(); Safety.Event steady = null;
+            for (int i = 0; i < 30; i++) {
+                Track ta = car(1, 40, 0, -3f); ta.hits = 10; Track tb = car(2, 60, 0.5f, -3f); tb.hits = 10;
+                Safety.Event e = swSteady.update(i * 100L, 25, List.of(ta, tb));
+                if (e != null) steady = e;
+            }
+            check("slower but steady cars are not a slowdown", steady == null);
+
+            // lane health: missing lanes are said, once, after a few seconds
+            LaneHealth lh = new LaneHealth(); boolean said = false, early = false;
+            for (int i = 0; i < 80; i++) {
+                boolean laneSaid = lh.update(i * 100L, true, false);
+                if (laneSaid) { said = true; if (i < 45) early = true; }
+            }
+            check("lane loss is announced once after a wait", said && !early && lh.unavailable);
+            for (int i = 80; i < 110; i++) lh.update(i * 100L, true, true);
+            check("lanes are back after steady lines", !lh.unavailable);
+            LaneHealth lhOff = new LaneHealth();
+            for (int i = 0; i < 100; i++) lhOff.update(i * 100L, false, false);
+            check("nothing said when lane assist is not wanted", !lhOff.unavailable);
+
+            // path guess: a car sliding towards our lane is flagged, a steady one is not
+            PathGuess pg = new PathGuess();
+            for (int i = 0; i < 20; i++) {
+                Track ta = car(1, 30, 4.5f - i * 0.1f, 0f); ta.inPath = false; ta.id = 1;
+                Track tb = car(2, 35, -3.5f, 0f);
+                pg.update(i * 100L, 20, List.of(ta, tb));
+            }
+            PathGuess.Guess ga = pg.get(1), gb = pg.get(2);
+            check("a car drifting in is flagged", ga != null && ga.worrying && ga.at[2][0] < ga.at[0][0]);
+            check("a steady car is not flagged", gb != null && !gb.worrying && Math.abs(gb.side) < 0.2f);
+            check("the margin grows with time", ga != null && ga.at[2][2] > ga.at[0][2]);
+
+            // event log round trip, odd characters cannot break a line
+            EventLog.Entry le = new EventLog.Entry();
+            le.time = 1700000000000L; le.lat = 40.0123; le.lon = -75.7; le.speed = 13.4; le.code = "brake"; le.text = "BRAKE\tNOW\nnow";
+            le.risk = "CRITICAL"; le.ttc = 1.8; le.distance = 22; le.confidence = 0.83; le.clip = "LOCK_DASH_1";
+            EventLog.Entry back = EventLog.parseLine(EventLog.line(le));
+            check("event line survives a round trip", back != null && back.time == le.time && back.code.equals("brake")
+                    && Math.abs(back.lat - 40.0123) < 1e-5 && Math.abs(back.ttc - 1.8) < 1e-5 && back.clip.equals("LOCK_DASH_1") && !back.text.contains("\n"));
+            EventLog.Entry blank = new EventLog.Entry(); blank.time = 5; blank.code = "x";
+            EventLog.Entry b2 = EventLog.parseLine(EventLog.line(blank));
+            check("unknown place and ttc stay unknown", b2 != null && Double.isNaN(b2.lat) && Double.isNaN(b2.ttc));
+            check("a broken line is skipped", EventLog.parseLine("junk") == null);
+            String logText = EventLog.line(le) + "\n" + EventLog.line(blank) + "\nbad\n";
+            List<EventLog.Entry> logGot = EventLog.parse(logText, 10);
+            check("newest event comes first", logGot.size() == 2 && logGot.get(0).time == 5);
+            check("a plain speed reminder keeps no clip", !EventLog.keepsClip("limit", Advisor.INFO) && !EventLog.keepsClip("red", Advisor.WARN));
+            check("a hard hazard keeps its clip", EventLog.keepsClip("brake", Advisor.DANGER) && EventLog.keepsClip("p-cut", Advisor.WARN));
+        }
         System.out.println(fails + " failures"); System.exit(fails == 0 ? 0 : 1);
     }
 }

@@ -709,6 +709,9 @@ final class CameraEngine {
         if (wantRecording) nextSegment(); else stopSegment();
     }
     /** Protects the current clip from being overwritten. */
+    private volatile String clipName = "";
+    /** the file name of the clip being recorded now, empty when not recording */
+    String currentClip() { return recording == null && !usbRecording ? "" : (lockCurrent ? "LOCK_" : "") + clipName; }
     boolean lockClip() { if (recording == null && !usbRecording) return false; lockCurrent = true; return true; }
 
     private void nextSegment() {
@@ -717,6 +720,7 @@ final class CameraEngine {
         if (video == null) return;
         worker.execute(this::prune);
         String name = "DASH_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+        clipName = name;
         ContentValues v = new ContentValues();
         v.put(MediaStore.Video.Media.DISPLAY_NAME, name);
         v.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
@@ -872,6 +876,7 @@ final class CameraEngine {
         if (usb == null || !usb.live()) return;
         worker.execute(this::prune);
         final String name = "DASH_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+        clipName = name;
         ContentValues v = new ContentValues();
         v.put(MediaStore.Video.Media.DISPLAY_NAME, name);
         v.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");

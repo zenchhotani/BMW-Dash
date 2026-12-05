@@ -60,7 +60,12 @@ import com.zen.bmwdash.core.LaneState;
 import com.zen.bmwdash.core.Pace;
 import com.zen.bmwdash.core.SignReader;
 import com.zen.bmwdash.core.Load;
+import com.zen.bmwdash.core.EventLog;
+import com.zen.bmwdash.core.LaneHealth;
+import com.zen.bmwdash.core.PathGuess;
 import com.zen.bmwdash.core.Predictor;
+import com.zen.bmwdash.core.Risk;
+import com.zen.bmwdash.core.Shockwave;
 import com.zen.bmwdash.core.Safety;
 import android.graphics.Bitmap;
 import android.os.VibrationEffect;
@@ -125,6 +130,17 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
     private int remindedKind;
     private long bridgeSaidAt = -1000000, viewSaidAt = -1000000;
     private final Predictor predictor = new Predictor();
+    // risk level, traffic-slowing warning, predicted paths, lane health, event log
+    private final PathGuess paths = new PathGuess();
+    private final Shockwave shock = new Shockwave();
+    private final LaneHealth laneHealth = new LaneHealth();
+    private final Risk risk = new Risk();
+    private Safety.Event shocked;
+    private long shockedAt, recSeconds;
+    private boolean lockNext;
+    private TextView riskChip;
+    private final java.util.Map<String, Long> loggedAt = new java.util.HashMap<>();
+    private final java.util.concurrent.ExecutorService logWriter = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final Load load = new Load();
     private TextView extrasButton;
     private Safety.Event predicted;
@@ -275,6 +291,10 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         visionChip = Ui.text(this, "AI starting…", 10, Ui.DIM, true);
         visionChip.setPadding(dp(8), dp(4), dp(8), 0);
         top.addView(visionChip);
+        riskChip = Ui.text(this, "", 11, Ui.GREEN, true);
+        riskChip.setPadding(dp(8), 0, dp(8), dp(2));
+        riskChip.setVisibility(View.GONE);
+        top.addView(riskChip);
         carCard = chip("", Ui.GREEN);
         carCard.setTextSize(13);
         carCard.setVisibility(View.GONE);
@@ -387,6 +407,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         buttons.addView(Ui.button(this, "\uD83D\uDDFA Map", Ui.CYAN, this::cycleMap), margins(-2, -2, 6));
         buttons.addView(Ui.button(this, "\u26A0 Report", Ui.AMBER, this::reportDialog), margins(-2, -2, 6));
         buttons.addView(Ui.button(this, "\uD83D\uDCCA Trip", Ui.GREEN, this::tripDialog), margins(-2, -2, 6));
+        buttons.addView(Ui.button(this, "\uD83D\uDD58 Events", Ui.VIOLET, this::eventsDialog), margins(-2, -2, 6));
         buttons.addView(Ui.button(this, "\uD83C\uDD98 SOS", Ui.RED, () -> sosDialog(false)), margins(-2, -2, 6));
         HorizontalScrollView bs = new HorizontalScrollView(this);
         bs.setHorizontalScrollBarEnabled(false);
@@ -687,6 +708,19 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
             Safety.Event guess = predictor.update(seenAt, speed, seen);
             if (guess != null) { predicted = guess; predictedAt = seenAt; }
         } else predicted = null;
+        if (prefs.risk()) {
+            paths.update(seenAt, speed, seen);
+            overlay.paths = paths;
+            overlay.projection(camera == null ? .65f : camera.focal(), prefs.cameraHeight());
+            Safety.Event wave = shock.update(seenAt, speed, seen);
+            if (wave != null) { shocked = wave; shockedAt = seenAt; }
+            // a missing lane must never read as a safe one: say so when lanes cannot be followed
+            boolean trusted = l.confident && l.hasLeft && l.hasRight && !lanesUnsafe(l);
+            if (laneHealth.update(seenAt, lanesOn() && speed > 9, trusted) && prefs.voice()) say("Lane detection unavailable");
+        } else {
+            overlay.paths = null; shocked = null;
+            laneHealth.update(seenAt, false, false);
+        }
         // parked or crawling: floor tiles and kerbs look like lane paint, so hide lanes
         overlay.laneShift = prefs.laneShift();
         overlay.clean = prefs.cleanScreen();
@@ -702,6 +736,9 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
     }
 
     @Override public void onRecording(boolean on, long seconds, boolean locked) {
+        recSeconds = on ? seconds : 0;
+        // a hazard near the end of a clip: the next clip holds what happened after it
+        if (on && lockNext && seconds <= 3 && camera != null && camera.lockClip()) lockNext = false;
         recChip.setVisibility(on ? View.VISIBLE : View.GONE);
         if (on) recChip.setText(String.format(Locale.US, "%s %d:%02d", locked ? "🔒" : "● REC", seconds / 60, seconds % 60));
     }
@@ -820,6 +857,8 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         // a predicted move only takes the banner when nothing more serious is happening
         if (seeing && predicted != null && now - predictedAt < 3000 && (event == null || event.level < predicted.level))
             event = predicted;
+        if (prefs.risk() && seeing && shocked != null && now - shockedAt < 4000 && (event == null || event.level < shocked.level))
+            event = shocked;
         trafficAhead(fresh);
         showParking(seeing, now);
         weatherSafety(kind, ice, limit, fresh, seeing, now);
@@ -830,6 +869,9 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
                 text = "Speed limit now " + Ui.speed(limit, prefs.mph()) + " " + Ui.unit(prefs.mph());
             show(event.level, text, event.speak, true, now);
         } else show(advice.level, advice.text, advice.speak, advice.level >= Advisor.WARN, now);
+        boolean eventShown = event != null && event.level >= advice.level;
+        showRisk(seeing, eventShown ? event.level : advice.level, now);
+        if (prefs.eventLog() && seeing) logHazard(eventShown ? event : null, advice, now);
         boolean urgent = event != null && event.level == Advisor.DANGER;
         if (urgent) {
             alarm.show(event.code.equals("brake") ? "BRAKE!" : "STOP!");
@@ -1064,6 +1106,104 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         }).show();
     }
 
+    /** the compact four-step risk indicator; grey when the picture is stale, with lane trouble said plainly */
+    private void showRisk(boolean seeing, int level, long now) {
+        if (!prefs.risk()) { riskChip.setVisibility(View.GONE); risk.reset(); return; }
+        int lvl = risk.update(now, seeing ? Risk.fromAdvice(level) : Risk.NORMAL);
+        String lane = laneHealth.unavailable ? "  \u2022  LANE DETECTION UNAVAILABLE" : "";
+        if (!seeing) { riskChip.setText("\u25CF RISK UNKNOWN: camera data is stale" + lane); riskChip.setTextColor(Ui.DIM); }
+        else {
+            riskChip.setText("\u25CF RISK " + Risk.name(lvl) + lane);
+            riskChip.setTextColor(lvl >= Risk.CRITICAL ? Ui.RED : lvl == Risk.WARNING ? Ui.AMBER : lvl == Risk.ADVISORY ? Ui.BLUE : Ui.GREEN);
+        }
+        riskChip.setVisibility(View.VISIBLE);
+    }
+
+    private java.io.File eventFile() { return new java.io.File(getFilesDir(), "events.tsv"); }
+
+    /** notes a serious hazard with its place, speed and numbers, and keeps the clip it happened in */
+    private void logHazard(Safety.Event event, Advisor.Advice advice, long now) {
+        int level = event != null ? event.level : advice.level;
+        if (level < Advisor.WARN) return;
+        String text = event != null ? event.text : advice.text;
+        String code = event != null ? event.code : "adv:" + text.replaceAll("[0-9.]+", "");
+        Long before = loggedAt.get(code);
+        if (before != null && now - before < 12000) return;
+        loggedAt.put(code, now);
+        if (EventLog.keepsClip(code, level) && camera != null) {
+            if (camera.lockClip() && recSeconds > 100) lockNext = true;
+        }
+        EventLog.Entry e = new EventLog.Entry();
+        e.time = System.currentTimeMillis();
+        if (last != null) { e.lat = last.getLatitude(); e.lon = last.getLongitude(); }
+        e.speed = speed; e.code = code; e.text = text; e.risk = Risk.name(Risk.fromAdvice(level));
+        if (lead != null) {
+            if (!Float.isNaN(lead.ttc)) e.ttc = lead.ttc;
+            if (!Float.isNaN(lead.distance)) e.distance = lead.distance;
+            e.confidence = lead.score;
+        }
+        e.clip = camera == null ? "" : camera.currentClip();
+        String line = EventLog.line(e) + "\n";
+        logWriter.execute(() -> {
+            try {
+                java.io.File f = eventFile();
+                if (f.length() > 300_000) {
+                    String all = new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8");
+                    String[] rows = all.split("\n");
+                    StringBuilder keep = new StringBuilder();
+                    for (int i = Math.max(0, rows.length - 1000); i < rows.length; i++) keep.append(rows[i]).append('\n');
+                    java.nio.file.Files.write(f.toPath(), keep.toString().getBytes("UTF-8"));
+                }
+                try (java.io.FileOutputStream o = new java.io.FileOutputStream(f, true)) { o.write(line.getBytes("UTF-8")); }
+            } catch (Exception ex) { android.util.Log.w("BMWDash", "event log", ex); }
+        });
+    }
+
+    /** the drive review: hazards in order, newest first */
+    private void eventsDialog() {
+        List<EventLog.Entry> list = new ArrayList<>();
+        try {
+            java.io.File f = eventFile();
+            if (f.exists()) list = EventLog.parse(new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8"), 150);
+        } catch (Exception ex) { android.util.Log.w("BMWDash", "event read", ex); }
+        if (list.isEmpty()) {
+            new AlertDialog.Builder(this).setTitle("Drive events")
+                    .setMessage(prefs.eventLog() ? "No hazards noted yet." : "Turn on \"Event log\" in Extras to note hazards with place, speed and a saved clip.")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
+        final List<EventLog.Entry> shown = list;
+        boolean mph = prefs.mph();
+        SimpleDateFormat fmt = new SimpleDateFormat("MMM d  HH:mm:ss", Locale.US);
+        String[] rows = new String[list.size()];
+        for (int i = 0; i < rows.length; i++) {
+            EventLog.Entry e = list.get(i);
+            rows[i] = fmt.format(new Date(e.time)) + "  \u2022  " + e.risk + "\n" + e.text + "  \u2022  " + Ui.speed(e.speed, mph) + " " + Ui.unit(mph);
+        }
+        new AlertDialog.Builder(this).setTitle("Drive events (newest first)")
+                .setItems(rows, (d, which) -> eventDetail(shown.get(which)))
+                .setNegativeButton("Close", null)
+                .setNeutralButton("Clear all", (d, w) -> new AlertDialog.Builder(this).setMessage("Clear the event list? Saved clips stay.")
+                        .setPositiveButton("Clear", (d2, w2) -> eventFile().delete()).setNegativeButton("Cancel", null).show())
+                .show();
+    }
+
+    private void eventDetail(EventLog.Entry e) {
+        boolean mph = prefs.mph();
+        StringBuilder b = new StringBuilder();
+        b.append(new SimpleDateFormat("EEE MMM d, HH:mm:ss", Locale.US).format(new Date(e.time))).append("\n");
+        b.append("Risk: ").append(e.risk).append("\nSpeed: ").append(Ui.speed(e.speed, mph)).append(' ').append(Ui.unit(mph));
+        if (!Double.isNaN(e.distance)) b.append("\nLead distance: about ").append(Ui.range(e.distance, mph));
+        if (!Double.isNaN(e.ttc)) b.append("\nEstimated time to contact: about ").append(String.format(Locale.US, "%.1f s", e.ttc));
+        if (!Double.isNaN(e.confidence)) b.append("\nDetection confidence: ").append(Math.round(e.confidence * 100)).append("%");
+        b.append("\nClip: ").append(e.clip.isEmpty() ? "none (not recording)" : e.clip + " in Movies/BMWDash");
+        b.append("\n\nDistances and times are estimates from one camera.");
+        AlertDialog.Builder ab = new AlertDialog.Builder(this).setTitle(e.text).setMessage(b.toString()).setPositiveButton("OK", null);
+        if (!Double.isNaN(e.lat) && !Double.isNaN(e.lon))
+            ab.setNeutralButton("Show place", (d, w) -> launch(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:" + e.lat + "," + e.lon + "?q=" + e.lat + "," + e.lon))));
+        ab.show();
+    }
+
     private void tripDialog() {
         Safety.Trip t = safety.trip;
         boolean mph = prefs.mph();
@@ -1213,7 +1353,9 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
             "Car make and model (needs an AI key)", "Driver prediction: warns a car may move into your lane",
             "3D view instead of the camera picture", "Route drawn on the camera", "Weather outlook and bridge-ice alerts",
             "Rain and snow radar on the map (US)", "Traffic colours on the map (needs a TomTom key)",
-            "Parking spaces: shows a gap between parked cars when driving slowly"};
+            "Parking spaces: shows a gap between parked cars when driving slowly",
+            "Risk level (Normal to Critical), traffic-slowing warning, predicted paths, lane-unavailable notice",
+            "Event log: notes each serious hazard and saves its clip (see Events)"};
 
     /** each extra is its own switch; all are off until chosen, and they pause by themselves if the phone falls behind */
     private void extrasDialog() {

@@ -29,6 +29,8 @@ final class OverlayView extends View {
     /** keep the road clear: parked cars are not drawn and only the cars that matter get a label */
     boolean clean = true;
     int heat;
+    /** where vehicles may be in 1, 2 and 3 seconds; null when that extra is off */
+    com.zen.bmwdash.core.PathGuess paths;
     private ArRenderer ar;
     private ArRenderer.Guide guide;
     private float focal = .65f, camHeight = 1.2f;
@@ -45,6 +47,8 @@ final class OverlayView extends View {
     void show(List<Track> t, LaneState l, int w, int h, double egoSpeed, boolean useMph) {
         tracks = t; lane = l; frameW = w; frameH = h; ego = egoSpeed; mph = useMph; invalidate();
     }
+    /** the camera's focal length (as a share of picture width) and height, used to place predicted paths on the road */
+    void projection(float focalOverWidth, float height) { focal = focalOverWidth; camHeight = height; }
     void calibration(boolean on, float hz, float cx, float hd) {
         calibrating = on; horizon = hz; center = cx; hood = hd; invalidate();
     }
@@ -72,6 +76,7 @@ final class OverlayView extends View {
         for (Track t : tracks)
             // other roads' signals are not shown, so only the one for us stands out
             if (!t.label.equals("traffic light") || t.ours) drawTrack(c, t, new RectF(ox + t.left * w, oy + t.top * h, ox + t.right * w, oy + t.bottom * h));
+        if (paths != null && !calibrating) drawPaths(c, ox, oy, w, h);
         if (calibrating) {
             p.setShader(null); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2 * d);
             p.setColor(Ui.AMBER);
@@ -129,6 +134,35 @@ final class OverlayView extends View {
         }
     }
 
+    /** dashed guess of where a vehicle will be in 1, 2 and 3 seconds, with its widening margin; an estimate, not a promise */
+    private void drawPaths(Canvas c, float ox, float oy, float w, float h) {
+        float aspect = frameH / (float) frameW;
+        android.graphics.DashPathEffect dash = new android.graphics.DashPathEffect(new float[]{10 * d, 7 * d}, 0);
+        for (Track t : tracks) {
+            com.zen.bmwdash.core.PathGuess.Guess g = t.isVehicle() && t.motion != Track.PARKED ? paths.get(t.id) : null;
+            if (g == null || Float.isNaN(t.distance) || Float.isNaN(t.lateral)) continue;
+            if (!t.lead && !g.worrying && Math.abs(g.side) < 0.5f) continue;
+            int color = g.worrying ? Ui.AMBER : t.lead ? Ui.CYAN : 0xFFAAB4C8;
+            float px = ox + (center + t.lateral * focal / t.distance) * w, py = oy + (horizon + camHeight * focal / (t.distance * aspect)) * h;
+            float lastX = px, lastY = py;
+            for (int i = 0; i < 3; i++) {
+                float z = g.at[i][1];
+                float x = ox + (center + g.at[i][0] * focal / z) * w, y = oy + (horizon + camHeight * focal / (z * aspect)) * h;
+                if (y < oy + horizon * h || y > oy + h || x < 0 || x > getWidth()) break;
+                p.setShader(null); p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND);
+                p.setPathEffect(dash); p.setStrokeWidth(2.5f * d); p.setColor(color);
+                c.drawLine(lastX, lastY, x, y, p);
+                p.setPathEffect(null); p.setStrokeWidth(2 * d); p.setColor((color & 0x00FFFFFF) | 0x99000000);
+                float half = g.at[i][2] * focal / z * w;
+                c.drawLine(x - half, y, x + half, y, p);
+                p.setStyle(Paint.Style.FILL); p.setTextSize(9 * d); p.setTypeface(Typeface.DEFAULT_BOLD);
+                c.drawText((i + 1) + "s", x + half + 3 * d, y + 3 * d, p);
+                lastX = x; lastY = y;
+            }
+        }
+        p.setPathEffect(null);
+    }
+
     private void drawTrack(Canvas c, Track t, RectF r) {
         boolean vehicle = t.isVehicle();
         int color = Ui.BLUE;
@@ -176,6 +210,7 @@ final class OverlayView extends View {
                 if (ego > 3 && other > -2) s += "  •  " + Ui.speed(Math.max(0, other), mph) + " " + Ui.unit(mph);
             }
         }
+        if (t.lead && !Float.isNaN(t.ttc) && t.ttc < 8) s += "  \u2022  " + String.format(java.util.Locale.US, "TTC ~%.1f s", t.ttc);
         if (!t.intent.isEmpty() && (t.lead || cutting)) s = t.intent + "  \u2022  " + s;
         if (t.lead && t.lamps) s = "LIGHTS AHEAD  \u2022  " + s;
         if (t.lead && !leadName.isEmpty()) s = leadName + "  \u2022  " + s;
