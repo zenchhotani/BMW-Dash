@@ -26,6 +26,8 @@ final class ArRenderer {
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float d;
     private float focal, aspect, horizon, center, camH, ox, oy, w, h;
+    /** metres: moves the whole route drawing sideways so it lies on the lane */
+    float shift;
 
     ArRenderer(float density) { d = density; }
 
@@ -33,7 +35,7 @@ final class ArRenderer {
         focal = focalOverWidth; aspect = frameAspect; horizon = horizonY; center = centerX; camH = height;
     }
 
-    private float sx(float x, float z) { return ox + (center + focal * x / z) * w; }
+    private float sx(float x, float z) { return ox + (center + focal * (x + shift) / z) * w; }
     private float sy(float z, float up) { return oy + (horizon + focal * (camH - up) / z / aspect) * h; }
 
     void draw(Canvas c, Guide g, float left, float top, float width, float height, int viewW, int viewH) {

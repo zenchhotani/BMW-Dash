@@ -137,7 +137,10 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
     private final Risk risk = new Risk();
     private Safety.Event shocked;
     private long shockedAt, recSeconds;
-    private boolean lockNext;
+    private boolean lockNext, hotTold;
+    /** metres the 3D route is slid to sit on the lane centre when lane lines are clearly seen */
+    private float routeAuto;
+    private long hotSince = -1;
     private TextView riskChip;
     private final java.util.Map<String, Long> loggedAt = new java.util.HashMap<>();
     private final java.util.concurrent.ExecutorService logWriter = java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -723,6 +726,18 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         }
         // parked or crawling: floor tiles and kerbs look like lane paint, so hide lanes
         overlay.laneShift = prefs.laneShift();
+        // the route ribbon belongs on the lane centre: follow it gently, and only from a clearly seen pair of real lines
+        if (l.confident && l.hasLeft && l.hasRight && !l.estimatedLeft && !l.estimatedRight && !lanesUnsafe(l) && speed > 4)
+            routeAuto += 0.08f * (Math.max(-1.8f, Math.min(1.8f, -l.offset * 3.5f)) - routeAuto);
+        overlay.routeShift = prefs.arShift() + routeAuto;
+        // a hot phone looks slowly: say once what helps
+        if (heat >= Pace.HOT) {
+            if (hotSince < 0) hotSince = seenAt;
+            else if (!hotTold && seenAt - hotSince > 60000 && !prefs.fastDetector()) {
+                hotTold = true;
+                Toast.makeText(this, "Phone is hot, so looks are slower. Setup > Fast detector cuts the delay (restart the app).", Toast.LENGTH_LONG).show();
+            }
+        } else hotSince = -1;
         overlay.clean = prefs.cleanScreen();
         if (prefs.view3d()) { roadView.mph = prefs.mph(); roadView.show(seen, l, speed, lanesOn() && !lanesUnsafe(l)); }
         overlay.show(seen, calibrating || (lanesOn() && l.confident && !lanesUnsafe(l)) ? l : null, w, h, speed, prefs.mph());
@@ -1609,6 +1624,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         slider(p, "Upright line down your lane centre", "center", prefs.center(), .30f, .70f);
         slider(p, "Blue line just above the hood", "hood", prefs.hood(), .65f, .98f);
         slider(p, "Nudge drawn lane left or right", "laneshift", prefs.laneShift(), -.10f, .10f);
+        slider(p, "Nudge 3D route left (-) or right (+), metres", "arshift", prefs.arShift(), -2f, 2f);
         slider(p, "Camera height above road (m)", "height", prefs.cameraHeight(), .8f, 1.8f);
         p.addView(Ui.button(this, "Done", Ui.GREEN, () -> calibrate(false)));
         calibrationPanel = p;
@@ -1635,6 +1651,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
                 t.setText(String.format(Locale.US, "%s: %.2f", label, f));
                 overlay.calibration(true, prefs.horizon(), prefs.center(), prefs.hood());
                 overlay.laneShift = prefs.laneShift();
+                overlay.routeShift = prefs.arShift() + routeAuto;
             }
             @Override public void onStartTrackingTouch(SeekBar b) { }
             @Override public void onStopTrackingTouch(SeekBar b) { }

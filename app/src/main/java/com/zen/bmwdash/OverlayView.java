@@ -26,6 +26,8 @@ final class OverlayView extends View {
     private double ego;
     String leadName = "";
     float laneShift;
+    /** metres to slide the 3D route sideways */
+    float routeShift;
     /** keep the road clear: parked cars are not drawn and only the cars that matter get a label */
     boolean clean = true;
     int heat;
@@ -69,6 +71,7 @@ final class OverlayView extends View {
                 float px = (t.right - t.left) * w * .04f;
                 c.clipOutRect(ox + t.left * w - px, oy + t.top * h - px, ox + t.right * w + px, oy + t.bottom * h + px);
             }
+            ar.shift = routeShift;
             ar.draw(c, guide, ox, oy, w, h, getWidth(), getHeight());
             c.restore();
             postInvalidateDelayed(com.zen.bmwdash.core.Pace.frameMs(heat));

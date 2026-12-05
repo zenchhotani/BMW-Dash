@@ -41,6 +41,8 @@ final class Prefs {
     /** 0 auto, 1 off, 2 rain, 3 snow, 4 fog */
     int weatherMode() { return p.getInt("wxmode", 0); }
     /** sideways correction of the drawn lane, fraction of frame width */
+    /** metres to move the 3D route ribbon right (positive) or left, to sit on the lane */
+    float arShift() { return p.getFloat("arshift", 0f); }
     float laneShift() { return p.getFloat("laneshift", 0f); }
     boolean radar() { return extra("x_radar"); }
     String reports() { return p.getString("reports", ""); }
