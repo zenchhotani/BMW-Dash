@@ -14,15 +14,20 @@ public final class Pace {
      * Shortest time between two looks at the road, ms. Safety comes first: a warm phone does not slow
      * the road check, only extras; only a severely hot phone backs off, and never below about 4 looks a second.
      */
-    public static long detectMs(int heat, double speed, long stillMs) {
-        long base = speed > 1 || stillMs < 4000 ? 90 : stillMs < 90_000 ? 300 : 600;
+    public static long detectMs(int heat, double speed, long stillMs) { return detectMs(heat, speed, stillMs, false); }
+
+    /** cool: the driver chose fewer looks for less heat; about 7 a second while moving, 9 on a highway */
+    public static long detectMs(int heat, double speed, long stillMs, boolean cool) {
+        long base = speed > 1 || stillMs < 4000 ? (cool ? (speed > HIGHWAY ? 110 : 140) : 90) : stillMs < 90_000 ? (cool ? 500 : 300) : (cool ? 1000 : 600);
         long floor = heat >= 4 ? 260 : heat >= HOT ? 160 : 0;
         return Math.max(base, floor);
     }
 
     /** shortest time between two sign readings, ms; reading text is costly, so it is the first to give way */
-    public static long signMs(int heat, double speed) {
-        long base = speed < 1 ? 2500 : speed > HIGHWAY ? 1100 : 600;
+    public static long signMs(int heat, double speed) { return signMs(heat, speed, false); }
+
+    public static long signMs(int heat, double speed, boolean cool) {
+        long base = (speed < 1 ? 2500 : speed > HIGHWAY ? 1100 : 600) * (cool ? 3 : 2) / 2;
         return heat >= HOT ? base * 3 : heat >= WARM ? base * 3 / 2 : base;
     }
 

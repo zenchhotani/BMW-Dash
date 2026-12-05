@@ -60,6 +60,8 @@ final class Prefs {
     /** extra camera tuning for night (fixed focus, 30 fps exposure cap, crisp edges): off unless asked, it can slow the preview */
     boolean sharpCamera() { return p.getBoolean("sharpcam", false); }
     /** the lighter detection model: much faster, a little weaker on small far objects */
+    /** fewer looks at the road per second, for a phone that runs hot */
+    boolean coolMode() { return p.getBoolean("cool", false); }
     boolean fastDetector() { return p.getBoolean("fastdet", false); }
     /** use a plugged-in USB camera as the picture source; the phone camera stays as the fallback */
     /** the NVIDIA vision models found working for this key, fastest first; empty when the key has changed since */

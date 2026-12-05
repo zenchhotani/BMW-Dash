@@ -319,7 +319,7 @@ final class CameraEngine {
     /** 0 keeping up, 1 slipping, 2 far behind; judged only while driving */
     int health() {
         long last = lastCycleAt;
-        return com.zen.bmwdash.core.Load.health(gapMs, Pace.detectMs(heat, egoSpeed, 0),
+        return com.zen.bmwdash.core.Load.health(gapMs, Pace.detectMs(heat, egoSpeed, 0, prefs.coolMode()),
                 last <= 0 ? 0 : SystemClock.elapsedRealtime() - last, egoSpeed > 1);
     }
 
@@ -406,7 +406,7 @@ final class CameraEngine {
     /** is it time for another look? pacing follows our speed and the phone's heat */
     private boolean due(long now, double speed) {
         if (speed > 1) stillSince = -1; else if (stillSince < 0) stillSince = now;
-        if (now - lookedAt < Pace.detectMs(heat, speed, stillSince < 0 ? 0 : now - stillSince)) return false;
+        if (now - lookedAt < Pace.detectMs(heat, speed, stillSince < 0 ? 0 : now - stillSince, prefs.coolMode())) return false;
         lookedAt = now;
         if (lastCycleAt > 0) gapMs = (int) ((gapMs * 3 + (now - lastCycleAt)) / 4);
         lastCycleAt = now;
@@ -515,7 +515,7 @@ final class CameraEngine {
                 if (ours == null || inOurs || read == SignalColor.NONE) read = lamp.color;
             }
             int light = signalState.update(read, t, speed);
-            if (!reading && t - readAt >= Pace.signMs(heat, speed)) readSigns(sharp, horizon, t);
+            if (!reading && t - readAt >= Pace.signMs(heat, speed, prefs.coolMode())) readSigns(sharp, horizon, t);
             if (t - focusAt >= 250) focusPicture(sharp, tracks, ours, light, t);
             if (ahead != null && ahead.hits >= 5) {
                 float bw = ahead.right - ahead.left, bh = ahead.bottom - ahead.top;

@@ -1648,11 +1648,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         p.setOrientation(LinearLayout.VERTICAL);
         p.setPadding(dp(22), dp(8), dp(22), 0);
         p.addView(Ui.text(this, "TomTom API key (live road speed, traffic, incidents). Free at my.tomtom.com", 12, Ui.DIM, false));
-        EditText key = new EditText(this);
-        key.setSingleLine(true);
-        key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        key.setText(prefs.tomtomKey());
-        key.setHint("Paste key");
+        EditText key = secret(prefs.tomtomKey(), "Paste key");
         p.addView(key);
         p.addView(Ui.text(this, "AI key for car make and model. A free NVIDIA key (build.nvidia.com, starts nvapi-), a Claude key (sk-ant-\u2026) or a Google Gemini key. A photo of the car ahead is sent to that service.", 12, Ui.DIM, false));
         EditText ai = secret(prefs.aiKey(), "Paste AI key");
@@ -1672,6 +1668,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         contact.setText(prefs.sosNumber());
         p.addView(contact);
         CheckBox clean = check(p, "Clean screen: small alerts, messages fade, buttons hide while moving (tap the picture to show them)", prefs.cleanScreen());
+        CheckBox cool = check(p, "Cool mode: fewer looks at the road (about 7 a second), much less heat. Use when the phone gets hot", prefs.coolMode());
         CheckBox fast = check(p, "Fast detector: about 3 times quicker looks, a little weaker on small, far objects (applies after restarting the app)", prefs.fastDetector());
         CheckBox usbCam = check(p, "USB camera (experimental): use a plugged-in USB camera instead of the phone camera. The phone camera takes over if the USB one stops (applies after restarting the app)", prefs.usbCamera());
         CheckBox usbHd = check(p, "USB camera at 1080p: sharper far-off lights and signs while stopped. Uses more power and heat; falls back to 720p if the camera cannot keep up (applies after restarting the app)", prefs.usbHd());
@@ -1693,7 +1690,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         new AlertDialog.Builder(this).setTitle("Setup").setView(s).setPositiveButton("Save", (d, w) -> {
             int g = 8;
             try { g = Math.max(1, Math.min(200, Integer.parseInt(gb.getText().toString().trim()))); } catch (NumberFormatException ignored) { }
-            prefs.edit().putBoolean("clean", clean.isChecked()).putBoolean("sharpcam", sharp.isChecked()).putBoolean("fastdet", fast.isChecked()).putBoolean("usbcam", usbCam.isChecked()).putBoolean("usbhd", usbHd.isChecked()).apply();
+            prefs.edit().putBoolean("clean", clean.isChecked()).putBoolean("sharpcam", sharp.isChecked()).putBoolean("fastdet", fast.isChecked()).putBoolean("cool", cool.isChecked()).putBoolean("usbcam", usbCam.isChecked()).putBoolean("usbhd", usbHd.isChecked()).apply();
             showViewMode(); showExtrasLabel();
             prefs.edit().putString("tomtom", key.getText().toString().trim()).putBoolean("mph", mph.isChecked())
                     .putBoolean("voice", voice.isChecked()).putBoolean("autorec", auto.isChecked())
@@ -1710,7 +1707,9 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
     private EditText secret(String value, String hint) {
         EditText e = new EditText(this);
         e.setSingleLine(true);
-        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        // keys show as dots, so a screenshot never gives one away
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        e.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
         e.setText(value); e.setHint(hint);
         return e;
     }
