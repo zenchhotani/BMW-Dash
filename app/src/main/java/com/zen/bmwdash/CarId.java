@@ -195,7 +195,8 @@ final class CarId {
 
     /** names that mark a model able to look at pictures, best first (the order Zenmazon uses, plus newer vision models) */
     private static final String[] VISION_HINTS = {"gemma-3-27b", "gemma-4", "gemma-3-12b", "-vl", "vision", "kimi-k3", "kimi-k2.6",
-            "llama-4", "mistral-large-4", "mistral-large-3", "qwen3.5", "gemma-3-4b", "omni"};
+            "llama-4", "mistral-large-4", "mistral-large-3", "mistral-medium-3", "mistral-small-3", "qwen3.5", "gemma-3n", "gemma-3-4b",
+            "multimodal", "pixtral", "neva", "vila", "omni", "llama-3.2-11b", "llama-3.2-90b", "phi-4"};
     private static final String[] NOT_CHAT = {"embed", "rerank", "clip", "retriever", "guard", "safety", "reward", "detector", "pii",
             "flux", "stable-diffusion", "sdxl", "asr", "tts", "riva", "bge", "parse", "ocr", "segment", "reasoning", "starcoder"};
 
@@ -220,9 +221,9 @@ final class CarId {
                 }
                 java.util.List<String> cands = new java.util.ArrayList<>();
                 for (String hint : VISION_HINTS)
-                    for (String id : all) if (id.toLowerCase(java.util.Locale.US).contains(hint) && !cands.contains(id) && cands.size() < 8) cands.add(id);
+                    for (String id : all) if (id.toLowerCase(java.util.Locale.US).contains(hint) && !cands.contains(id) && cands.size() < 14) cands.add(id);
                 // the models known to take pictures are tried too, if the key lists them
-                for (String id : NVIDIA_MODELS) if (all.contains(id) && !cands.contains(id) && cands.size() < 10) cands.add(id);
+                for (String id : NVIDIA_MODELS) if (all.contains(id) && !cands.contains(id) && cands.size() < 16) cands.add(id);
                 if (cands.isEmpty()) { say.say(all.size() + " models found, none that can look at pictures", false); return; }
                 say.say("Testing " + cands.size() + " of " + all.size() + " models…", true);
 
@@ -244,7 +245,7 @@ final class CarId {
                 final double[] secs = new double[cands.size()];
                 final String[] why = new String[cands.size()];
                 java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(cands.size());
-                ExecutorService ex = Executors.newFixedThreadPool(4);
+                ExecutorService ex = Executors.newFixedThreadPool(5);
                 for (int i = 0; i < cands.size(); i++) {
                     final int at = i;
                     ex.execute(() -> {
@@ -262,8 +263,20 @@ final class CarId {
                 java.util.List<Integer> ok = new java.util.ArrayList<>();
                 for (int i = 0; i < cands.size(); i++) if (secs[i] > 0) ok.add(i);
                 if (ok.isEmpty()) {
-                    String first = why[0] == null ? "no answer" : why[0];
-                    say.say("None of the " + cands.size() + " models answered (" + first + "). Check the key at build.nvidia.com", false);
+                    // is the key itself fine? a plain text question to a few chat models tells apart a bad key from a key with no vision model
+                    int textWorks = 0;
+                    JSONArray hello = new JSONArray().put(new JSONObject().put("type", "text").put("text", "Reply with the word ready"));
+                    for (String id : all) {
+                        if (textWorks > 0 || id.toLowerCase(java.util.Locale.US).contains("vision")) continue;
+                        try { if (!nvidiaAsk(key, id, hello).trim().isEmpty()) textWorks++; } catch (Exception ignored) { }
+                        if (all.indexOf(id) > 5) break;
+                    }
+                    StringBuilder tried = new StringBuilder();
+                    for (int i = 0; i < Math.min(3, cands.size()); i++) tried.append(i > 0 ? ", " : "").append(cands.get(i).substring(cands.get(i).indexOf('/') + 1));
+                    String err = why[0] == null ? "no answer" : why[0];
+                    say.say(textWorks > 0
+                            ? "Your key works, but none of the " + cands.size() + " picture models are enabled for it (" + err + "; tried " + tried + "). Pick another model on build.nvidia.com and try again"
+                            : "None of the " + cands.size() + " models answered (" + err + "). Check the key at build.nvidia.com", false);
                     return;
                 }
                 java.util.Collections.sort(ok, (a, b) -> Double.compare(secs[a], secs[b]));
