@@ -573,6 +573,35 @@ public class CoreTest {
             check("a plain speed reminder keeps no clip", !EventLog.keepsClip("limit", Advisor.INFO) && !EventLog.keepsClip("red", Advisor.WARN));
             check("a hard hazard keeps its clip", EventLog.keepsClip("brake", Advisor.DANGER) && EventLog.keepsClip("p-cut", Advisor.WARN));
         }
+        {   // glasses HUD: short lines, nothing when calm, danger at once, no flicker
+            HudPicker hp = new HudPicker();
+            HudPicker.Input h = new HudPicker.Input();
+            h.t = 0; h.speed = 25; h.level = Advisor.GOOD; h.text = "No hazard detected. Drive smoothly.";
+            check("calm drive sends nothing", hp.update(h) == HudPicker.KEEP && hp.line().isEmpty());
+            h.t = 1000; h.level = Advisor.WARN; h.text = "Over the speed limit"; h.limit = 65 / 2.23694; h.speed = 72 / 2.23694;
+            check("over the limit shows speed and limit", hp.update(h) == HudPicker.POST && hp.line().equals("! OVER LIMIT 72 / 65"));
+            h.t = 1500; h.speed = 73 / 2.23694;
+            check("new numbers wait before resending", hp.update(h) == HudPicker.KEEP);
+            h.t = 1600; h.alarm = "BRAKE"; h.level = Advisor.DANGER; h.text = "BRAKE NOW";
+            check("brake goes out at once", hp.update(h) == HudPicker.POST && hp.line().equals("!! BRAKE !!"));
+            h.t = 1700; h.alarm = null; h.level = Advisor.WARN; h.text = "Drifting out of lane";
+            check("a smaller warning waits while brake is up", hp.update(h) == HudPicker.KEEP && hp.line().startsWith("!!"));
+            h.t = 6000;
+            check("then it shows", hp.update(h) == HudPicker.POST && hp.line().equals("! LANE DRIFT"));
+            h.level = Advisor.GOOD; h.text = "No hazard detected. Drive smoothly."; h.t = 7000;
+            check("line holds a moment after calm", hp.update(h) == HudPicker.KEEP);
+            h.t = 11000;
+            check("then it clears", hp.update(h) == HudPicker.CLEAR && hp.line().isEmpty());
+            h.t = 12000; h.turnDir = -1; h.turnMeters = 152;
+            check("near turn shows in feet", hp.update(h) == HudPicker.POST && hp.line().equals("<< LEFT in 500 ft"));
+            h.turns = false; h.t = 20000;
+            check("turns can be left to the glasses' own navigation", hp.update(h) != HudPicker.POST);
+            h.turns = true; h.light = SignalColor.RED; h.t = 30000;
+            check("red light while moving", hp.update(h) == HudPicker.POST && hp.line().equals("! RED LIGHT"));
+            HudPicker.Input w = new HudPicker.Input(); w.speed = 20; w.level = Advisor.WARN;
+            w.text = "Ease off for the weather";
+            check("long banners fit the lens", HudPicker.pick(w).length() <= 34);
+        }
         System.out.println(fails + " failures"); System.exit(fails == 0 ? 0 : 1);
     }
 }

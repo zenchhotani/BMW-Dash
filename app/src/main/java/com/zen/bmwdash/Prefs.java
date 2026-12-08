@@ -80,6 +80,9 @@ final class Prefs {
     boolean usbHd() { return p.getBoolean("usbhd", false); }
     boolean usbCamera() { return p.getBoolean("usbcam", false); }
     boolean arRoute() { return extra("x_route"); }
+    /** short alerts as a notification for display glasses (INMO GO3) */
+    boolean glasses() { return p.getBoolean("glasses", false); }
+    boolean glassesTurns() { return p.getBoolean("glassturns", true); }
     int storageGb() { return p.getInt("gb", 8); }
 
     SharedPreferences.Editor edit() { return p.edit(); }

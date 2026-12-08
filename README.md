@@ -29,6 +29,13 @@ Download `BMW-Dash.apk` from the latest [release](../../releases/latest), open i
 - Voice and live destination search, with a focused 3D guidance view
 - 3D route arrows and turn signs drawn on the camera picture; Map button for small, large or hidden map; 3D route on/off button
 
+## Glasses HUD (INMO GO3 and other display glasses)
+Setup > **Glasses HUD** sends one short, silent notification line for the lens: `!! BRAKE !!`, `! RED LIGHT`,
+`! OVER LIMIT 72 / 65`, `! LANE DRIFT`, `<< LEFT in 500 ft` and similar. Nothing is sent while the drive is calm, the
+line is updated in place and cleared when the hazard passes. In the INMO app, allow notifications from BMW Dash,
+then tap **Send a test line to the glasses**. Turn off the turn line if you use the glasses' own navigation.
+Bluetooth adds a short delay, so keep spoken alerts on as the main warning.
+
 ## First drive
 1. Mount the phone in landscape behind the windscreen with a clear view, where it does not block yours.
 2. While parked, tap **Aim** and line up the horizon, lane centre and hood.

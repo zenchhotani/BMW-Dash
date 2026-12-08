@@ -171,6 +171,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
     private int lastLevel = -1;
     private final Safety safety = new Safety();
     private CarId carId;
+    private GlassesHud glasses;
     private AlarmView alarm;
     private TextView carCard, nightButton;
     private List<Track> tracks = new ArrayList<>();
@@ -191,6 +192,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         data = new RoadData(prefs);
         data.onChange = this::refresh;
         carId = new CarId(prefs);
+        glasses = new GlassesHud(this);
         locations = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
         sensors = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         tts = new TextToSpeech(this, s -> {
@@ -215,6 +217,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
 
     @Override public void onRequestPermissionsResult(int code, @NonNull String[] p, @NonNull int[] r) {
         super.onRequestPermissionsResult(code, p, r);
+        if (code == 2) { if (r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED) glasses.test(); return; }
         begin();
     }
 
@@ -897,6 +900,8 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
                 if (tone != null) tone.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 700);
             }
         } else alarm.hide();
+        toGlasses(eventShown ? event.level : advice.level, eventShown ? event.text : advice.text,
+                urgent ? (event.code.equals("brake") ? "BRAKE" : "STOP") : null, seeing, limit, now);
         carCard(seeing, fresh);
         if (event != null && event.code.equals("stopsign")) stopUntil = now + 3500;
         if (!seeing) light = 0;
@@ -907,6 +912,20 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         if (prefs.view3d() && !calibrating) roadView.update(guideNow, seeing ? light : 0, speed, poorView, heat);
         CarBridge.speed = speed; CarBridge.limit = limit; CarBridge.light = seeing ? light : 0; CarBridge.mph = prefs.mph();
         CarBridge.poorView = poorView; CarBridge.heat = heat; CarBridge.guide = guideNow; CarBridge.updated = now;
+    }
+
+    /** the newest line for display glasses (INMO GO3), sent as a notification their app mirrors; Setup > Glasses HUD */
+    private void toGlasses(int level, String text, String alarmText, boolean seeing, double limit, long now) {
+        if (!prefs.glasses()) { glasses.clear(); return; }
+        com.zen.bmwdash.core.HudPicker.Input h = new com.zen.bmwdash.core.HudPicker.Input();
+        h.t = now; h.speed = speed; h.limit = limit; h.mph = prefs.mph();
+        h.level = level;
+        h.text = adviceBar.getText().toString().startsWith("Speed limit now") ? adviceBar.getText().toString() : text;
+        h.alarm = alarmText;
+        h.light = seeing ? light : 0;
+        h.turnDir = turnDirNow; h.turnMeters = turnDistNow;
+        h.turns = prefs.glassesTurns();
+        glasses.update(h);
     }
 
     private void carCard(boolean seeing, boolean fresh) {
@@ -1690,6 +1709,13 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         CheckBox usbCam = check(p, "USB camera (experimental): use a plugged-in USB camera instead of the phone camera. The phone camera takes over if the USB one stops (applies after restarting the app)", prefs.usbCamera());
         CheckBox usbHd = check(p, "USB camera at 1080p: sharper far-off lights and signs while stopped. Uses more power and heat; falls back to 720p if the camera cannot keep up (applies after restarting the app)", prefs.usbHd());
         CheckBox sharp = check(p, "Sharper night picture (experimental, applies after restarting the app; can slow the preview)", prefs.sharpCamera());
+        CheckBox glassOn = check(p, "Glasses HUD: send short alerts (brake, red light, too close, over the limit, lane drift) as a silent notification for display glasses such as INMO GO3. In the INMO app, allow notifications from BMW Dash", prefs.glasses());
+        CheckBox glassTurns = check(p, "Glasses HUD: also send the next turn when a route is set (turn off if you use the glasses' own navigation)", prefs.glassesTurns());
+        p.addView(Ui.button(this, "Send a test line to the glasses", Ui.BLUE, () -> {
+            if (android.os.Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS))
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
+            else glasses.test();
+        }));
         CheckBox mph = check(p, "Miles per hour", prefs.mph());
         CheckBox voice = check(p, "Spoken alerts and directions", prefs.voice());
         CheckBox auto = check(p, "Start recording when the app opens", prefs.autoRecord());
@@ -1707,7 +1733,11 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         new AlertDialog.Builder(this).setTitle("Setup").setView(s).setPositiveButton("Save", (d, w) -> {
             int g = 8;
             try { g = Math.max(1, Math.min(200, Integer.parseInt(gb.getText().toString().trim()))); } catch (NumberFormatException ignored) { }
-            prefs.edit().putBoolean("clean", clean.isChecked()).putBoolean("sharpcam", sharp.isChecked()).putBoolean("fastdet", fast.isChecked()).putBoolean("cool", cool.isChecked()).putBoolean("usbcam", usbCam.isChecked()).putBoolean("usbhd", usbHd.isChecked()).apply();
+            prefs.edit().putBoolean("clean", clean.isChecked()).putBoolean("sharpcam", sharp.isChecked()).putBoolean("fastdet", fast.isChecked()).putBoolean("cool", cool.isChecked()).putBoolean("usbcam", usbCam.isChecked()).putBoolean("usbhd", usbHd.isChecked())
+                    .putBoolean("glasses", glassOn.isChecked()).putBoolean("glassturns", glassTurns.isChecked()).apply();
+            if (glassOn.isChecked() && android.os.Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS))
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
+            if (!glassOn.isChecked()) glasses.clear();
             showViewMode(); showExtrasLabel();
             prefs.edit().putString("tomtom", key.getText().toString().trim()).putBoolean("mph", mph.isChecked())
                     .putBoolean("voice", voice.isChecked()).putBoolean("autorec", auto.isChecked())
@@ -1803,6 +1833,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         if (power != null && thermal != null) power.removeThermalStatusListener(thermal);
         thermal = null;
         if (camera != null) camera.pause();
+        glasses.clear();
         map.view.onPause();
         super.onPause();
     }
@@ -1816,6 +1847,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         carId.close();
         if (tts != null) tts.shutdown();
         if (tone != null) tone.release();
+        if (glasses != null) glasses.clear();
         map.view.onDestroy();
         super.onDestroy();
     }
