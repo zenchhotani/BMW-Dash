@@ -7,6 +7,8 @@ final class Prefs {
     private final SharedPreferences p;
     Prefs(Context c) { p = c.getSharedPreferences("dash", Context.MODE_PRIVATE); }
 
+    /** free Windy Webcams key, for traffic cameras in Drive mode */
+    String camKey() { return p.getString("windykey", "").trim(); }
     String tomtomKey() { return p.getString("tomtom", "").trim(); }
     boolean mph() { return p.getBoolean("mph", true); }
     boolean voice() { return p.getBoolean("voice", true); }

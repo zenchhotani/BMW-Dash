@@ -86,6 +86,8 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
     private RoadData data;
     private CameraEngine camera;
     private MapPanel map;
+    private DrivePanel drive;
+    private FrameLayout screenRoot;
     private GaugeView gauges;
     private OverlayView overlay;
     private PreviewView preview;
@@ -202,7 +204,8 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         buildUi(state);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
-                if (calibrating) calibrate(false);
+                if (drive != null && drive.isActive()) closeDrive();
+                else if (calibrating) calibrate(false);
                 else if (!routes.isEmpty()) clearRoute();
                 else new AlertDialog.Builder(MainActivity.this).setMessage("Close BMW Dash and stop recording?")
                         .setPositiveButton("Close", (d, w) -> finish()).setNegativeButton("Keep driving", null).show();
@@ -389,6 +392,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         buttons.addView(Ui.button(this, "⛶ Full", Ui.CYAN, () -> setFull(true)), margins(-2, -2, 6));
         buttons.addView(Ui.button(this, "🅿 Parking", Ui.GREEN, this::openParking), margins(-2, -2, 6));
         buttons.addView(Ui.button(this, "🔍 Go to", Ui.CYAN, this::openSearch), margins(-2, -2, 6));
+        buttons.addView(Ui.button(this, "\uD83D\uDEF0 Drive", Ui.GREEN, this::openDrive), margins(-2, -2, 6));
         trafficButton = Ui.button(this, "🚦 Traffic", Ui.GREEN, () -> {
             if (prefs.tomtomKey().isEmpty()) { toast("Add your free TomTom key in Setup"); settingsDialog(); return; }
             prefs.edit().putBoolean("x_traffic", !prefs.chosen("x_traffic")).apply();
@@ -490,6 +494,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
             return in;
         });
         FrameLayout screen = new FrameLayout(this);
+        screenRoot = screen;
         screen.addView(root, new FrameLayout.LayoutParams(-1, -1));
         alarm = new AlarmView(this);
         screen.addView(alarm, new FrameLayout.LayoutParams(-1, -1));
@@ -621,6 +626,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         last = l;
         lastFixTime = now;
         map.location(l.getLatitude(), l.getLongitude(), heading, speed);
+        if (drive != null && drive.isActive()) drive.location(l.getLatitude(), l.getLongitude(), heading, speed);
         data.path = routes.isEmpty() ? null : routes.get(selected).points;
         data.update(l.getLatitude(), l.getLongitude(), heading, headingValid);
         checkOffRoute();
@@ -830,7 +836,15 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         }
         overlay.heat = heat;
         // the map shares the phone's graphics chip with the detector: it draws less often unless Extras are on
-        map.maxFps(heat >= Pace.HOT || Prefs.paused ? 6 : prefs.anyExtra() ? 15 : 10);
+        boolean driveOn = drive != null && drive.isActive();
+        // the small map sits behind Drive mode, so it hardly needs drawing
+        map.maxFps(driveOn ? 2 : heat >= Pace.HOT || Prefs.paused ? 6 : prefs.anyExtra() ? 15 : 10);
+        if (driveOn) {
+            drive.maxFps(heat >= Pace.HOT || Prefs.paused ? 6 : 20);
+            drive.route(routes.isEmpty() ? null : routes.get(selected).points);
+            RoadData.Road dr = data.road;
+            drive.hud(Ui.speed(speed, prefs.mph()) + " " + Ui.unit(prefs.mph()) + (dr.name.isEmpty() ? "" : "  \u2022  " + dr.name));
+        }
         alarm.clean = prefs.cleanScreen();
 
         String name = road.name;
@@ -1236,6 +1250,25 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         if (!Double.isNaN(e.lat) && !Double.isNaN(e.lon))
             ab.setNeutralButton("Show place", (d, w) -> launch(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:" + e.lat + "," + e.lon + "?q=" + e.lat + "," + e.lon))));
         ab.show();
+    }
+
+    /** Drive mode: satellite map following the car, with live traffic and cameras along the road */
+    private void openDrive() {
+        if (drive == null) {
+            drive = new DrivePanel(this, prefs, this::closeDrive);
+            screenRoot.addView(drive, 1, new FrameLayout.LayoutParams(-1, -1));
+        }
+        drive.setVisibility(View.VISIBLE);
+        drive.active(true);
+        if (last != null) drive.location(last.getLatitude(), last.getLongitude(), heading, speed);
+        refresh();
+    }
+
+    private void closeDrive() {
+        if (drive == null) return;
+        drive.active(false);
+        drive.setVisibility(View.GONE);
+        map.maxFps(10);
     }
 
     private void tripDialog() {
@@ -1686,6 +1719,9 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         p.addView(Ui.text(this, "TomTom API key (live road speed, traffic, incidents). Free at my.tomtom.com", 12, Ui.DIM, false));
         EditText key = secret(prefs.tomtomKey(), "Paste key");
         p.addView(key);
+        p.addView(Ui.text(this, "Webcams key for traffic cameras in Drive mode. Free at api.windy.com/keys (shows traffic cameras near your route)", 12, Ui.DIM, false));
+        EditText camKey = secret(prefs.camKey(), "Paste Webcams key");
+        p.addView(camKey);
         p.addView(Ui.text(this, "AI key for car make and model. A free NVIDIA key (build.nvidia.com, starts nvapi-), a Claude key (sk-ant-\u2026) or a Google Gemini key. A photo of the car ahead is sent to that service.", 12, Ui.DIM, false));
         EditText ai = secret(prefs.aiKey(), "Paste AI key");
         p.addView(ai);
@@ -1733,7 +1769,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         new AlertDialog.Builder(this).setTitle("Setup").setView(s).setPositiveButton("Save", (d, w) -> {
             int g = 8;
             try { g = Math.max(1, Math.min(200, Integer.parseInt(gb.getText().toString().trim()))); } catch (NumberFormatException ignored) { }
-            prefs.edit().putBoolean("clean", clean.isChecked()).putBoolean("sharpcam", sharp.isChecked()).putBoolean("fastdet", fast.isChecked()).putBoolean("cool", cool.isChecked()).putBoolean("usbcam", usbCam.isChecked()).putBoolean("usbhd", usbHd.isChecked())
+            prefs.edit().putString("windykey", camKey.getText().toString().trim()).putBoolean("clean", clean.isChecked()).putBoolean("sharpcam", sharp.isChecked()).putBoolean("fastdet", fast.isChecked()).putBoolean("cool", cool.isChecked()).putBoolean("usbcam", usbCam.isChecked()).putBoolean("usbhd", usbHd.isChecked())
                     .putBoolean("glasses", glassOn.isChecked()).putBoolean("glassturns", glassTurns.isChecked()).apply();
             if (glassOn.isChecked() && android.os.Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS))
                 requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
@@ -1802,11 +1838,12 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         @Override public void run() { refresh(); handler.postDelayed(this, 1000); }
     };
 
-    @Override protected void onStart() { super.onStart(); map.view.onStart(); }
+    @Override protected void onStart() { super.onStart(); map.view.onStart(); if (drive != null && drive.isActive()) drive.view.onStart(); }
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
         map.view.onResume();
+        if (drive != null && drive.isActive()) drive.view.onResume();
         android.os.PowerManager power = getSystemService(android.os.PowerManager.class);
         if (power != null) {
             heat = power.getCurrentThermalStatus();
@@ -1835,9 +1872,10 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         if (camera != null) camera.pause();
         glasses.clear();
         map.view.onPause();
+        if (drive != null && drive.isActive()) drive.view.onPause();
         super.onPause();
     }
-    @Override protected void onStop() { map.view.onStop(); super.onStop(); }
+    @Override protected void onStop() { map.view.onStop(); if (drive != null && drive.isActive()) drive.view.onStop(); super.onStop(); }
     @Override public void onLowMemory() { super.onLowMemory(); map.view.onLowMemory(); }
     @Override protected void onSaveInstanceState(@NonNull Bundle out) { super.onSaveInstanceState(out); map.view.onSaveInstanceState(out); }
     @Override protected void onDestroy() {
@@ -1849,6 +1887,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         if (tone != null) tone.release();
         if (glasses != null) glasses.clear();
         map.view.onDestroy();
+        if (drive != null) drive.destroy();
         super.onDestroy();
     }
 }

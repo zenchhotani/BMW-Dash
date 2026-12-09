@@ -602,6 +602,31 @@ public class CoreTest {
             w.text = "Ease off for the weather";
             check("long banners fit the lens", HudPicker.pick(w).length() <= 34);
         }
+        {
+            // traffic cameras along a straight route running north from (40.00, -75.70), about 1.1 km per 0.01 degree
+            double[][] camRoute = new double[21][];
+            for (int i = 0; i <= 20; i++) camRoute[i] = new double[]{40.00 + i * 0.005, -75.70};
+            List<CamsAlong.Cam> camAll = new ArrayList<>();
+            camAll.add(new CamsAlong.Cam("a", "near ahead", 40.020, -75.7003));     // ~2.2 km ahead, beside the road
+            camAll.add(new CamsAlong.Cam("b", "far ahead", 40.080, -75.6995));      // ~8.9 km ahead
+            camAll.add(new CamsAlong.Cam("c", "behind", 39.990, -75.70));           // behind the car
+            camAll.add(new CamsAlong.Cam("d", "other road", 40.040, -75.6500));     // ~4 km to the side
+            camAll.add(new CamsAlong.Cam("e", "too far on", 40.100, -75.70));       // beyond the reach
+            List<CamsAlong.Cam> onRoute = CamsAlong.ahead(camRoute, 40.005, -75.70, camAll, 1500, 8000);
+            check("cameras on the road ahead are kept, nearest first", onRoute.size() == 1 && onRoute.get(0).id.equals("a"));
+            List<CamsAlong.Cam> wide = CamsAlong.ahead(camRoute, 40.005, -75.70, camAll, 1500, 9500);
+            check("a farther reach adds the next camera in order", wide.size() == 2 && wide.get(0).id.equals("a") && wide.get(1).id.equals("b"));
+            check("a camera behind or on another road is left out", wide.stream().noneMatch(k -> k.id.equals("c") || k.id.equals("d")));
+            List<CamsAlong.Cam> free = CamsAlong.ahead(null, 40.005, -75.70, camAll, 1500, 5000);
+            check("without a route the cameras close by are kept", free.size() >= 2 && free.get(0).ahead <= free.get(1).ahead);
+            List<CamsAlong.Cam> twice = CamsAlong.merge(camAll, List.of(new CamsAlong.Cam("a", "dup", 1, 1), new CamsAlong.Cam("z", "new", 2, 2)));
+            check("a camera seen in two searches is kept once", twice.size() == camAll.size() + 1);
+            List<double[]> spots = CamsAlong.samples(camRoute, 40.005, -75.70, 3000, 9000);
+            check("search points run ahead along the route", spots.size() == 4 && spots.get(3)[0] > spots.get(0)[0] + 0.02);
+            check("no route searches around the car", CamsAlong.samples(null, 40.0, -75.7, 3000, 9000).size() == 1);
+            check("summary names the count and nearest distance", CamsAlong.summary(wide, true).startsWith("2 cameras ahead, nearest 1.")
+                    && CamsAlong.summary(new ArrayList<>(), true).isEmpty());
+        }
         System.out.println(fails + " failures"); System.exit(fails == 0 ? 0 : 1);
     }
 }
