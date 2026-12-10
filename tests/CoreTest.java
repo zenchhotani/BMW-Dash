@@ -659,6 +659,20 @@ public class CoreTest {
             }
             check("avc: junk setup is refused", AvcConfig.parse(new byte[]{1, 2, 3}) == null && AvcConfig.parse(null) == null);
         }
+        {
+            // head-worn camera: distance must not depend on where the horizon is (head tilt)
+            Tracker hw = new Tracker(); hw.headWorn = true; hw.focal = 0.55f; hw.aspect = 0.5625f; hw.center = 0.5f;
+            float z = 30f, bw = hw.focal * 1.85f / z, bh = hw.focal * 1.55f / (z * hw.aspect);
+            hw.horizon = 0.5f;
+            float hwNear = hw.range("car", 0.5f - bw / 2, 0.5f - bh, 0.5f + bw / 2, 0.5f);
+            hw.horizon = 0.1f;   // head tipped: a wrong horizon
+            float hwTilt = hw.range("car", 0.5f - bw / 2, 0.5f - bh, 0.5f + bw / 2, 0.5f);
+            check("head-worn: distance close to true and unchanged by tilt", Math.abs(hwNear - z) < 2f && Math.abs(hwNear - hwTilt) < 0.01f);
+            float hwBad = hw.range("car", 0.5f - bw / 2, 0.5f - bh * 3, 0.5f + bw / 2, 0.5f);
+            check("head-worn: disagreeing sizes (mirror/dash) are not trusted", Float.isNaN(hwBad));
+            Tracker ph = new Tracker(); ph.focal = 0.55f; ph.aspect = 0.5625f; ph.horizon = 0.5f;
+            check("phone camera: unchanged, still gives a distance", !Float.isNaN(ph.range("car", 0.5f - bw / 2, 0.5f - bh, 0.5f + bw / 2, 0.5f)));
+        }
         System.out.println(fails + " failures"); System.exit(fails == 0 ? 0 : 1);
     }
 }

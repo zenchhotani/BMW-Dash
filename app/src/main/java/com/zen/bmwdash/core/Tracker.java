@@ -17,6 +17,12 @@ public final class Tracker {
     /** camera height above road, metres */
     public float cameraHeight = 1.25f;
     public float horizon = 0.5f, center = 0.5f;
+    /**
+     * Head-worn camera: the head tilts and turns, so where the wheels meet the road says nothing about distance.
+     * Only the size of the vehicle is used (height and, seen square on, width), and a vehicle whose two sizes
+     * disagree is not trusted at all, which is what a mirror, a dashboard or a badly tilted view produces.
+     */
+    public boolean headWorn = false;
     /** dark picture: people and animals need more proof */
     public boolean poor;
     /** our speed in m/s, NaN when there is no fresh GPS fix */
@@ -114,6 +120,7 @@ public final class Tracker {
         }
         if (tr.isVehicle()) {
             float m = range(tr.label, d.left, d.top, d.right, d.bottom);
+            if (Float.isNaN(m) && headWorn) { tr.distance = tr.rangeRate = tr.ttc = tr.growth = Float.NaN; tr.history.clear(); return; }
             if (Float.isNaN(m)) return;
             tr.distance = Float.isNaN(tr.distance) ? m : tr.distance + 0.35f * (m - tr.distance);
             tr.history.addLast(new float[]{sec, m});
@@ -151,6 +158,19 @@ public final class Tracker {
     public float range(String label, float l, float t, float r, float b) {
         float w = r - l, h = b - t;
         if (w <= 0.004f) return Float.NaN;
+        if (headWorn) {
+            float byHeight = h > 0.004f && t > 0.004f && b < 0.97f ? focal * realHeight(label) / (h * aspect) : Float.NaN;
+            boolean sq = Math.abs((l + r) / 2 - center) < 0.12f && l > 0.005f && r < 0.995f;
+            float byWidth = sq ? focal * realWidth(label) / w : Float.NaN;
+            float v;
+            if (!Float.isNaN(byHeight) && !Float.isNaN(byWidth)) {
+                float ratio = byHeight / byWidth;
+                if (ratio > 1.45f || ratio < 0.69f) return Float.NaN;
+                v = (float) Math.sqrt(byHeight * byWidth);
+            } else if (!Float.isNaN(byHeight)) v = byHeight;
+            else v = byWidth;
+            return v > 1.5f && v < 200f ? v : Float.NaN;
+        }
         float[] c = new float[3];
         int n = 0;
         float dy = (b - horizon) * aspect;

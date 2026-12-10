@@ -463,6 +463,7 @@ final class CameraEngine {
             tracker.aspect = h / (float) w;
             tracker.focal = focalOverLong * Math.max(w, h) / w;
             tracker.ego = fixSpeed; tracker.curvature = pathCurve;
+            tracker.headWorn = usbLive && usb instanceof RokidCamera;
 
             // people and animals must look right and not be a patch of glare
             boolean dim = dark || brightness < 90;
