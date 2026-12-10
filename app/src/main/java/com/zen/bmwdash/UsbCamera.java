@@ -31,7 +31,7 @@ import java.util.List;
  * hands every frame to the host, shows the picture on a surface and records clips. If anything goes wrong
  * or the cable is pulled, the host is told and the phone camera takes over again.
  */
-final class UsbCamera {
+final class UsbCamera implements PictureSource {
     private static final String TAG = "UsbCamera";
 
     interface Host {
@@ -71,7 +71,7 @@ final class UsbCamera {
 
     UsbCamera(SurfaceView view, Host host, boolean sharp) { this.view = view; this.host = host; SIZES = sharp ? SHARP : STANDARD; }
 
-    void start() {
+    @Override public void start() {
         view.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(@NonNull SurfaceHolder h) {
                 surface = h.getSurface();
@@ -87,7 +87,7 @@ final class UsbCamera {
         helper.setStateCallback(state);
     }
 
-    boolean live() { return live && !closed; }
+    @Override public boolean live() { return live && !closed; }
 
     private final ICameraHelper.StateCallback state = new ICameraHelper.StateCallback() {
         @Override public void onAttach(UsbDevice d) {
@@ -216,7 +216,7 @@ final class UsbCamera {
     // ---- recording ----
 
     /** records a clip into the media store; the clip ends when {@link #stopClip()} is called */
-    void startClip(ContentResolver resolver, ContentValues values, Clip clip) {
+    @Override public void startClip(ContentResolver resolver, ContentValues values, Clip clip) {
         if (helper == null || !live || recording) { clip.failed("not ready"); return; }
         try {
             helper.setVideoCaptureConfig(helper.getVideoCaptureConfig()
@@ -242,12 +242,12 @@ final class UsbCamera {
         }
     }
 
-    void stopClip() {
+    @Override public void stopClip() {
         try { if (helper != null && helper.isRecording()) helper.stopRecording(); }
         catch (Exception e) { Log.w(TAG, "stop clip", e); }
     }
 
-    void release() {
+    @Override public void release() {
         closed = true;
         live = false;
         main.removeCallbacks(watch);

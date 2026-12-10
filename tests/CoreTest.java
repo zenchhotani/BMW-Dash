@@ -44,7 +44,7 @@ public class CoreTest {
     static Track car(int id, float distance, float lateral, float rate) {
         Track c = new Track(); c.id = id; c.label = "car"; c.hits = 20; c.distance = distance; c.lateral = lateral; c.rangeRate = rate; c.motion = Track.MOVING; c.pathX = lateral; c.inPath = Math.abs(lateral) < 1.5f; return c;
     }
-    public static void main(String[] a) {
+    public static void main(String[] a) throws Exception {
         LaneDetector d = new LaneDetector();
         for (float shift : new float[]{0f, -.12f, .12f}) {
             road(); line(.18f+shift, .5f, true, false); line(.82f+shift, .5f, false, false);
@@ -626,6 +626,38 @@ public class CoreTest {
             check("no route searches around the car", CamsAlong.samples(null, 40.0, -75.7, 3000, 9000).size() == 1);
             check("summary names the count and nearest distance", CamsAlong.summary(wide, true).startsWith("2 cameras ahead, nearest 1.")
                     && CamsAlong.summary(new ArrayList<>(), true).isEmpty());
+        }
+        {
+            // glasses stream: a real RTMP push from ffmpeg (skipped where ffmpeg is not installed)
+            boolean haveFfmpeg = new java.io.File("/usr/local/bin/ffmpeg").exists() || new java.io.File("/usr/bin/ffmpeg").exists();
+            if (haveFfmpeg) {
+                final int[] rt = {0, 0, 0, 0};
+                final String[] rtText = {""};
+                final AvcConfig[] rtCfg = {null};
+                final java.util.concurrent.CountDownLatch rtDone = new java.util.concurrent.CountDownLatch(1);
+                RtmpServer rtServer = new RtmpServer(0, new RtmpServer.Listener() {
+                    public void onPublish(String app, String key) { rtText[0] = app + "/" + key; }
+                    public void onConfig(byte[] r) { rtCfg[0] = AvcConfig.parse(r); }
+                    public void onVideo(byte[] d, int o, int l, long ms, boolean key) {
+                        rt[0]++; if (key) rt[1]++;
+                        if (rtCfg[0] == null || rtCfg[0].toStartCodes(d, o, l) == null) rt[2]++;
+                    }
+                    public void onProblem(String t) { rt[3]++; }
+                    public void onClosed(String w) { rtDone.countDown(); }
+                });
+                int rtPort = rtServer.start();
+                Process ff = new ProcessBuilder("ffmpeg", "-v", "error", "-re", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30", "-t", "2",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-pix_fmt", "yuv420p", "-f", "flv", "rtmp://127.0.0.1:" + rtPort + "/live/dashcam")
+                        .redirectErrorStream(true).start();
+                ff.getInputStream().readAllBytes();
+                ff.waitFor();
+                rtDone.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                rtServer.stop();
+                check("rtmp: publisher accepted with app and key", rtText[0].equals("live/dashcam"));
+                check("rtmp: picture size read from the setup", rtCfg[0] != null && rtCfg[0].width == 1280 && rtCfg[0].height == 720 && rtCfg[0].lengthSize == 4);
+                check("rtmp: about 60 pictures with keyframes, none damaged", rt[0] >= 55 && rt[1] >= 2 && rt[2] == 0 && rt[3] == 0);
+            }
+            check("avc: junk setup is refused", AvcConfig.parse(new byte[]{1, 2, 3}) == null && AvcConfig.parse(null) == null);
         }
         System.out.println(fails + " failures"); System.exit(fails == 0 ? 0 : 1);
     }

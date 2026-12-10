@@ -80,6 +80,7 @@ final class Prefs {
     }
     /** run the USB camera at 1080p, for sharper far-off lights and signs while stopped */
     boolean usbHd() { return p.getBoolean("usbhd", false); }
+    boolean rokid() { return p.getBoolean("rokid", false); }
     boolean usbCamera() { return p.getBoolean("usbcam", false); }
     boolean arRoute() { return extra("x_route"); }
     /** short alerts as a notification for display glasses (INMO GO3) */

@@ -156,7 +156,7 @@ final class CameraEngine {
     private LifecycleOwner ownerRef;
     private PreviewView viewRef;
     private int rotationRef;
-    private UsbCamera usb;
+    private PictureSource usb;
     private volatile boolean usbLive, usbBusy;
     private boolean usbRecording;
     private long usbClipStart;
@@ -174,7 +174,12 @@ final class CameraEngine {
             }
             catch (Exception e) { Log.e(TAG, "camera", e); listener.onError("Camera failed: " + e.getMessage()); }
             // only when the person turned it on, and only after the phone camera is running as the fallback
-            if (prefs.usbCamera() && usbView != null && providerRef != null) {
+            if (prefs.rokid() && usbView != null && providerRef != null) {
+                try {
+                    usb = new RokidCamera(usbView, rokidHost);
+                    usb.start();
+                } catch (Throwable e) { Log.e(TAG, "glasses camera", e); usb = null; listener.onError("Glasses stream could not start: " + e.getMessage()); }
+            } else if (prefs.usbCamera() && usbView != null && providerRef != null) {
                 try {
                     usb = new UsbCamera(usbView, usbHost, prefs.usbHd());
                     usb.start();
@@ -799,6 +804,14 @@ final class CameraEngine {
         @Override public void onUsbFrame(java.nio.ByteBuffer rgbx, int w, int h) { offerUsb(rgbx, w, h); }
         @Override public void onUsbLive(int w, int h) { main.post(() -> usbLiveNow(w, h)); }
         @Override public void onUsbLost(String why) { main.post(() -> usbLostNow(why)); }
+    };
+
+    private final RokidCamera.Host rokidHost = new RokidCamera.Host() {
+        @Override public void onUsbFrame(java.nio.ByteBuffer rgbx, int w, int h) { offerUsb(rgbx, w, h); }
+        @Override public void onUsbLive(int w, int h) { main.post(() -> usbLiveNow(w, h)); }
+        @Override public void onUsbLost(String why) { main.post(() -> usbLostNow(why)); }
+        @Override public void onNote(String text) { main.post(() -> listener.onError(text)); }
+        @Override public boolean wantsFrame() { return usbLive && !usbBusy && !closed && detector != null; }
     };
 
     /** a frame from the USB camera: judged only when it is time for a look and the last look is done */

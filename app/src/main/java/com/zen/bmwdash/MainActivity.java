@@ -1742,6 +1742,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         CheckBox clean = check(p, "Clean screen: small alerts, messages fade, buttons hide while moving (tap the picture to show them)", prefs.cleanScreen());
         CheckBox cool = check(p, "Cool mode: fewer looks at the road (about 7 a second), much less heat. Use when the phone gets hot", prefs.coolMode());
         CheckBox fast = check(p, "Fast detector: about 3 times quicker looks, a little weaker on small, far objects (applies after restarting the app)", prefs.fastDetector());
+        CheckBox rokid = check(p, "Glasses camera (Rokid, experimental): use the glasses' live stream as the picture. On the phone turn on the hotspot and join the glasses to it; in Hi Rokid choose Live > Custom RTMP with address rtmp://" + RokidCamera.localAddress() + ":" + RokidCamera.PORT + "/live and stream key dashcam, H.264. The phone camera is used until the stream arrives and again if it stops. Expect a delay of a second or more, so warnings are less reliable than with the phone camera (applies after restarting the app)", prefs.rokid());
         CheckBox usbCam = check(p, "USB camera (experimental): use a plugged-in USB camera instead of the phone camera. The phone camera takes over if the USB one stops (applies after restarting the app)", prefs.usbCamera());
         CheckBox usbHd = check(p, "USB camera at 1080p: sharper far-off lights and signs while stopped. Uses more power and heat; falls back to 720p if the camera cannot keep up (applies after restarting the app)", prefs.usbHd());
         CheckBox sharp = check(p, "Sharper night picture (experimental, applies after restarting the app; can slow the preview)", prefs.sharpCamera());
@@ -1769,7 +1770,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         new AlertDialog.Builder(this).setTitle("Setup").setView(s).setPositiveButton("Save", (d, w) -> {
             int g = 8;
             try { g = Math.max(1, Math.min(200, Integer.parseInt(gb.getText().toString().trim()))); } catch (NumberFormatException ignored) { }
-            prefs.edit().putString("windykey", camKey.getText().toString().trim()).putBoolean("clean", clean.isChecked()).putBoolean("sharpcam", sharp.isChecked()).putBoolean("fastdet", fast.isChecked()).putBoolean("cool", cool.isChecked()).putBoolean("usbcam", usbCam.isChecked()).putBoolean("usbhd", usbHd.isChecked())
+            prefs.edit().putString("windykey", camKey.getText().toString().trim()).putBoolean("clean", clean.isChecked()).putBoolean("sharpcam", sharp.isChecked()).putBoolean("fastdet", fast.isChecked()).putBoolean("cool", cool.isChecked()).putBoolean("usbcam", usbCam.isChecked()).putBoolean("rokid", rokid.isChecked()).putBoolean("usbhd", usbHd.isChecked())
                     .putBoolean("glasses", glassOn.isChecked()).putBoolean("glassturns", glassTurns.isChecked()).apply();
             if (glassOn.isChecked() && android.os.Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS))
                 requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
