@@ -942,7 +942,6 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
     private void toGlasses(int level, String text, String alarmText, boolean seeing, double limit, long now) {
         boolean inmo = prefs.glasses(), mrb = prefs.metaHud();
         if (!inmo) glasses.clear();
-        if (!inmo && !mrb) return;
         com.zen.bmwdash.core.HudPicker.Input h = new com.zen.bmwdash.core.HudPicker.Input();
         h.t = now; h.speed = speed; h.limit = limit; h.mph = prefs.mph();
         h.level = level;
@@ -951,6 +950,8 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         h.light = seeing ? light : 0;
         h.turnDir = turnDirNow; h.turnMeters = turnDistNow;
         h.turns = prefs.glassesTurns();
+        toCar(h, seeing && lead != null ? lead.distance : Double.NaN, now);
+        if (!inmo && !mrb) return;
         if (inmo) glasses.update(h);
         if (mrb && meta != null) {
             if (meta.detailed) {
@@ -964,6 +965,30 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
             }
             meta.update(h, seeing && lead != null ? lead.distance : Double.NaN);
         }
+    }
+
+    private String carSent = "";
+    private long carSentAt;
+
+    /**
+     * Camera safety alerts for Zen Car Link's car-screen dashboard. A plain broadcast that it listens for
+     * while it runs; it falls back to its own alerts a few seconds after these stop.
+     */
+    private void toCar(com.zen.bmwdash.core.HudPicker.Input h, double leadMeters, long now) {
+        boolean turns = h.turns; h.turns = false;
+        String line = com.zen.bmwdash.core.HudPicker.pick(h);
+        h.turns = turns;
+        int level = h.alarm != null ? 3 : (line == null ? 0 : (line.startsWith("!!") ? 3 : line.startsWith("!") ? 2 : 1));
+        String text = line == null ? "" : line.replace("!", "").trim();
+        String leadText = !Double.isNaN(leadMeters) && leadMeters < 150 ? Ui.range((float) leadMeters, prefs.mph())
+                + (speed > 3 ? String.format(Locale.US, " \u2022 %.1f s gap", leadMeters / speed) : "") : "";
+        String key = level + "|" + text + "|" + leadText;
+        if (key.equals(carSent) && now - carSentAt < 1500) return;
+        if (!key.equals(carSent) && level < 2 && now - carSentAt < 400) return;
+        carSent = key; carSentAt = now;
+        Intent i = new Intent("com.zen.bmwdash.SAFETY");
+        i.putExtra("alert", text).putExtra("level", level).putExtra("lead", leadText).putExtra("t", System.currentTimeMillis());
+        try { sendBroadcast(i); } catch (Exception ignored) { }
     }
 
     private void carCard(boolean seeing, boolean fresh) {
