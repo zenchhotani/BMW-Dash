@@ -201,6 +201,8 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
             @Override public void onHudStatus(String text) { runOnUiThread(() -> { if (metaStatusView != null) metaStatusView.setText("Meta glasses: " + text); }); }
             @Override public void onHudLockClip() { runOnUiThread(() -> lockClip("Clip locked from the glasses")); }
         });
+        meta.hudOn = prefs.metaHud(); meta.detailed = prefs.metaDetail();
+        meta.registerPermissions(this);
         locations = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
         sensors = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         tts = new TextToSpeech(this, s -> {
@@ -425,6 +427,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         buttons.addView(Ui.button(this, "\u26A0 Report", Ui.AMBER, this::reportDialog), margins(-2, -2, 6));
         buttons.addView(Ui.button(this, "\uD83D\uDCCA Trip", Ui.GREEN, this::tripDialog), margins(-2, -2, 6));
         buttons.addView(Ui.button(this, "\uD83D\uDD58 Events", Ui.VIOLET, this::eventsDialog), margins(-2, -2, 6));
+        buttons.addView(Ui.button(this, "\uD83D\uDC53 Glasses", Ui.BLUE, this::glassesDialog), margins(-2, -2, 6));
         buttons.addView(Ui.button(this, "\uD83C\uDD98 SOS", Ui.RED, () -> sosDialog(false)), margins(-2, -2, 6));
         HorizontalScrollView bs = new HorizontalScrollView(this);
         bs.setHorizontalScrollBarEnabled(false);
@@ -949,7 +952,18 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         h.turnDir = turnDirNow; h.turnMeters = turnDistNow;
         h.turns = prefs.glassesTurns();
         if (inmo) glasses.update(h);
-        if (mrb && meta != null) meta.update(h, seeing && lead != null ? lead.distance : Double.NaN);
+        if (mrb && meta != null) {
+            if (meta.detailed) {
+                meta.dRoad = data.flow > 0 ? "Road now " + Ui.speed(data.flow, prefs.mph()) + " " + Ui.unit(prefs.mph()) + (data.freeFlow > 0 ? "  (usually " + Ui.speed(data.freeFlow, prefs.mph()) + ")" : "") : "";
+                meta.dTraffic = trafficChip.getVisibility() == View.VISIBLE ? trafficChip.getText().toString().replace("\uD83D\uDEA6 ", "") : "";
+                meta.dEta = etaChip.getVisibility() == View.VISIBLE ? etaChip.getText().toString().replace("   \u2715", "") : "";
+                meta.dRisk = riskChip.getVisibility() == View.VISIBLE ? riskChip.getText().toString().replace("\u25CF ", "") : "";
+                meta.dRiskLevel = level >= Advisor.DANGER ? 3 : level >= Advisor.WARN ? 2 : 0;
+                meta.dWeather = weatherBanner.getVisibility() == View.VISIBLE ? weatherBanner.getText().toString() : "";
+                meta.dRec = recSeconds > 0;
+            }
+            meta.update(h, seeing && lead != null ? lead.distance : Double.NaN);
+        }
     }
 
     private void carCard(boolean seeing, boolean fresh) {
@@ -1752,24 +1766,9 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         CheckBox clean = check(p, "Clean screen: small alerts, messages fade, buttons hide while moving (tap the picture to show them)", prefs.cleanScreen());
         CheckBox cool = check(p, "Cool mode: fewer looks at the road (about 7 a second), much less heat. Use when the phone gets hot", prefs.coolMode());
         CheckBox fast = check(p, "Fast detector: about 3 times quicker looks, a little weaker on small, far objects (applies after restarting the app)", prefs.fastDetector());
-        CheckBox rokid = check(p, "Glasses camera (Rokid, experimental): use the glasses' live stream as the picture. On the phone turn on the hotspot and join the glasses to it; in Hi Rokid choose Live > Custom RTMP with address rtmp://" + RokidCamera.localAddress() + ":" + RokidCamera.PORT + "/live and stream key dashcam, H.264. The phone camera is used until the stream arrives and again if it stops. Expect a delay of a second or more, so warnings are less reliable than with the phone camera (applies after restarting the app)", prefs.rokid());
         CheckBox usbCam = check(p, "USB camera (experimental): use a plugged-in USB camera instead of the phone camera. The phone camera takes over if the USB one stops (applies after restarting the app)", prefs.usbCamera());
         CheckBox usbHd = check(p, "USB camera at 1080p: sharper far-off lights and signs while stopped. Uses more power and heat; falls back to 720p if the camera cannot keep up (applies after restarting the app)", prefs.usbHd());
         CheckBox sharp = check(p, "Sharper night picture (experimental, applies after restarting the app; can slow the preview)", prefs.sharpCamera());
-        CheckBox glassOn = check(p, "Glasses HUD: send short alerts (brake, red light, too close, over the limit, lane drift) as a silent notification for display glasses such as INMO GO3. In the INMO app, allow notifications from BMW Dash", prefs.glasses());
-        CheckBox glassTurns = check(p, "Glasses HUD: also send the next turn when a route is set (turn off if you use the glasses' own navigation)", prefs.glassesTurns());
-        p.addView(Ui.button(this, "Send a test line to the glasses", Ui.BLUE, () -> {
-            if (android.os.Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS))
-                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
-            else glasses.test();
-        }));
-        CheckBox metaOn = check(p, "Meta Ray-Ban Display HUD: show speed, limit, next turn, the car ahead and alerts in colour on the glasses. Needs Developer Mode in the Meta AI app. Tap the HUD on the glasses to lock the clip", prefs.metaHud());
-        metaStatusView = Ui.text(this, "Meta glasses: " + meta.getStatus(), 12, Ui.DIM, false);
-        p.addView(metaStatusView);
-        p.addView(Ui.button(this, "Connect Meta glasses", Ui.BLUE, () -> {
-            prefs.edit().putBoolean("metahud", true).apply(); metaOn.setChecked(true);
-            connectMeta();
-        }));
         CheckBox mph = check(p, "Miles per hour", prefs.mph());
         CheckBox voice = check(p, "Spoken alerts and directions", prefs.voice());
         CheckBox auto = check(p, "Start recording when the app opens", prefs.autoRecord());
@@ -1787,12 +1786,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         new AlertDialog.Builder(this).setTitle("Setup").setView(s).setPositiveButton("Save", (d, w) -> {
             int g = 8;
             try { g = Math.max(1, Math.min(200, Integer.parseInt(gb.getText().toString().trim()))); } catch (NumberFormatException ignored) { }
-            prefs.edit().putString("windykey", camKey.getText().toString().trim()).putBoolean("clean", clean.isChecked()).putBoolean("sharpcam", sharp.isChecked()).putBoolean("fastdet", fast.isChecked()).putBoolean("cool", cool.isChecked()).putBoolean("usbcam", usbCam.isChecked()).putBoolean("rokid", rokid.isChecked()).putBoolean("usbhd", usbHd.isChecked())
-                    .putBoolean("glasses", glassOn.isChecked()).putBoolean("glassturns", glassTurns.isChecked()).putBoolean("metahud", metaOn.isChecked()).apply();
-            if (!metaOn.isChecked()) meta.stop();
-            if (glassOn.isChecked() && android.os.Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS))
-                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
-            if (!glassOn.isChecked()) glasses.clear();
+            prefs.edit().putString("windykey", camKey.getText().toString().trim()).putBoolean("clean", clean.isChecked()).putBoolean("sharpcam", sharp.isChecked()).putBoolean("fastdet", fast.isChecked()).putBoolean("cool", cool.isChecked()).putBoolean("usbcam", usbCam.isChecked()).putBoolean("usbhd", usbHd.isChecked()).apply();
             showViewMode(); showExtrasLabel();
             prefs.edit().putString("tomtom", key.getText().toString().trim()).putBoolean("mph", mph.isChecked())
                     .putBoolean("voice", voice.isChecked()).putBoolean("autorec", auto.isChecked())
@@ -1821,6 +1815,78 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         c.setText(s); c.setChecked(v);
         p.addView(c);
         return c;
+    }
+
+    private android.widget.Switch toggle(LinearLayout p, String title, String note, boolean on, java.util.function.Consumer<Boolean> change) {
+        android.widget.Switch sw = new android.widget.Switch(this);
+        sw.setText(title); sw.setTextSize(15); sw.setChecked(on);
+        sw.setPadding(0, Ui.dp(this, 10), 0, 0);
+        p.addView(sw);
+        if (note != null) p.addView(Ui.text(this, note, 11, Ui.DIM, false));
+        sw.setOnCheckedChangeListener((b, v) -> change.accept(v));
+        return sw;
+    }
+
+    private TextView section(LinearLayout p, String s) {
+        TextView t = Ui.text(this, s, 13, Ui.BLUE, true);
+        t.setPadding(0, Ui.dp(this, 18), 0, 0);
+        p.addView(t);
+        return t;
+    }
+
+    /** every glasses feature in one place, each switch takes effect when flipped */
+    private void glassesDialog() {
+        LinearLayout p = new LinearLayout(this);
+        p.setOrientation(LinearLayout.VERTICAL);
+        int pad = Ui.dp(this, 20); p.setPadding(pad, pad / 2, pad, pad);
+
+        section(p, "META RAY-BAN DISPLAY");
+        metaStatusView = Ui.text(this, "Meta glasses: " + meta.getStatus(), 12, Ui.DIM, false);
+        p.addView(metaStatusView);
+        p.addView(Ui.button(this, "Connect Meta glasses", Ui.BLUE, this::connectMeta));
+        android.widget.Switch[] detail = new android.widget.Switch[1];
+        toggle(p, "HUD on the glasses", "Speed, limit, next turn, the car ahead and one colour alert. Tap the HUD to lock the clip. About 2.5-3.5 h of glasses battery (estimate)", prefs.metaHud(), v -> {
+            prefs.edit().putBoolean("metahud", v).apply();
+            meta.hudOn = v; meta.applyHud();
+            if (v) connectMeta();
+        });
+        detail[0] = toggle(p, "Detailed HUD", "Adds road speed now, traffic ahead, ETA, risk level, weather and recording. About 2-3 h (estimate)", prefs.metaDetail(), v -> {
+            prefs.edit().putBoolean("metadetail", v).apply(); meta.detailed = v;
+        });
+        android.widget.Switch[] rokidSw = new android.widget.Switch[1];
+        android.widget.Switch metaCamSw = toggle(p, "Use the glasses camera as the dash camera",
+                "Portrait 720x1280 over Bluetooth; moves with your head, so distances are estimated from car size only. About 1-1.5 h (estimate). The phone camera takes over if it stops. Applies after restarting the app", prefs.metaCam(), v -> {
+            prefs.edit().putBoolean("metacam", v).apply();
+            if (v && rokidSw[0] != null && rokidSw[0].isChecked()) rokidSw[0].setChecked(false);
+            if (v) connectMeta();
+            toast("Restart BMW Dash to switch cameras");
+        });
+
+        section(p, "ROKID GLASSES");
+        rokidSw[0] = toggle(p, "Use the Rokid camera (live stream)",
+                "Phone hotspot on, glasses joined to it; in Hi Rokid choose Live > Custom RTMP: rtmp://" + RokidCamera.localAddress() + ":" + RokidCamera.PORT + "/live, stream key dashcam, H.264. Applies after restarting the app", prefs.rokid(), v -> {
+            prefs.edit().putBoolean("rokid", v).apply();
+            if (v && metaCamSw.isChecked()) metaCamSw.setChecked(false);
+            toast("Restart BMW Dash to switch cameras");
+        });
+
+        section(p, "INMO GO3 AND OTHER NOTIFICATION GLASSES");
+        toggle(p, "Send alerts as a notification", "Brake, red light, too close, over the limit, lane drift. In the INMO app, allow notifications from BMW Dash", prefs.glasses(), v -> {
+            prefs.edit().putBoolean("glasses", v).apply();
+            if (v && android.os.Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS))
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
+            if (!v) glasses.clear();
+        });
+        toggle(p, "Also send the next turn", "Turn off if you use the glasses' own navigation", prefs.glassesTurns(), v -> prefs.edit().putBoolean("glassturns", v).apply());
+        p.addView(Ui.button(this, "Send a test line", Ui.BLUE, () -> {
+            if (android.os.Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS))
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
+            else glasses.test();
+        }));
+        p.addView(Ui.text(this, "Glanceable only. Keep your eyes on the road; set this up while parked. Battery times are estimates.", 11, Ui.AMBER, false));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(p);
+        new AlertDialog.Builder(this).setTitle("\uD83D\uDC53 Glasses").setView(sv).setPositiveButton("Done", null).show();
     }
 
     private void connectMeta() {
@@ -1869,7 +1935,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         resumed = true;
         map.view.onResume();
         if (drive != null && drive.isActive()) drive.view.onResume();
-        if (prefs.metaHud() && meta != null && (android.os.Build.VERSION.SDK_INT < 31 || granted(Manifest.permission.BLUETOOTH_CONNECT))) {
+        if ((prefs.metaHud() || prefs.metaCam()) && meta != null && (android.os.Build.VERSION.SDK_INT < 31 || granted(Manifest.permission.BLUETOOTH_CONNECT))) {
             try { meta.autoStart(this); } catch (Throwable e) { android.util.Log.w("BMWDash", "meta", e); }
         }
         android.os.PowerManager power = getSystemService(android.os.PowerManager.class);

@@ -80,6 +80,8 @@ final class Prefs {
     }
     /** run the USB camera at 1080p, for sharper far-off lights and signs while stopped */
     boolean usbHd() { return p.getBoolean("usbhd", false); }
+    boolean metaCam() { return p.getBoolean("metacam", false); }
+    boolean metaDetail() { return p.getBoolean("metadetail", false); }
     boolean metaHud() { return p.getBoolean("metahud", false); }
     boolean rokid() { return p.getBoolean("rokid", false); }
     boolean usbCamera() { return p.getBoolean("usbcam", false); }

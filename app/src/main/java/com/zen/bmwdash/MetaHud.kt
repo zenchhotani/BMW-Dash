@@ -10,6 +10,16 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.SystemClock
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import com.meta.wearable.dat.camera.Camera
+import com.meta.wearable.dat.camera.addCamera
+import com.meta.wearable.dat.camera.types.StreamConfiguration
+import com.meta.wearable.dat.camera.types.StreamState
+import com.meta.wearable.dat.camera.types.VideoFrame
+import com.meta.wearable.dat.camera.types.VideoQuality
+import com.meta.wearable.dat.core.types.Permission
+import com.meta.wearable.dat.core.types.PermissionStatus
 import android.util.Log
 import com.meta.wearable.dat.core.Wearables
 import com.meta.wearable.dat.core.selectors.AutoDeviceSelector
@@ -48,6 +58,83 @@ class MetaHud(context: Context, private val listener: Listener) {
         fun onHudLockClip()
     }
 
+    /** receives the glasses camera stream (compressed H.265) when the glasses are the dash camera */
+    interface CameraSink {
+        fun onGlassesFrame(frame: VideoFrame)
+        fun onGlassesStream(streaming: Boolean, text: String)
+    }
+
+    /** show the HUD on the lens (the session can also be open just for the camera) */
+    @Volatile @JvmField var hudOn = true
+    /** the bigger HUD with road speed, traffic, ETA, risk, recording and weather */
+    @Volatile @JvmField var detailed = false
+    // extra lines for the detailed HUD, set by the dash before each update
+    @JvmField var dRoad = ""
+    @JvmField var dTraffic = ""
+    @JvmField var dEta = ""
+    @JvmField var dRisk = ""
+    @JvmField var dRiskLevel = 0
+    @JvmField var dWeather = ""
+    @JvmField var dRec = false
+
+    @Volatile private var cameraSink: CameraSink? = null
+    @Volatile private var camera: Camera? = null
+    private var permLauncher: ActivityResultLauncher<Permission>? = null
+
+    init { instance = this }
+
+    /** must be called from the activity's onCreate, before it starts */
+    fun registerPermissions(activity: ComponentActivity) {
+        permLauncher = activity.registerForActivityResult(Wearables.RequestPermissionContract()) { result ->
+            result.onSuccess { st ->
+                if (st == PermissionStatus.Granted) session?.let { s -> scope.launch { attachCamera(s) } }
+                else say("Glasses camera was not allowed")
+            }.onFailure { e, _ -> say("Camera permission: ${e.description}") }
+        }
+    }
+
+    fun setCameraSink(sink: CameraSink?) {
+        cameraSink = sink
+        val s = session
+        if (sink == null) stopCamera()
+        else if (s != null && sessionStarted) scope.launch { attachCamera(s) }
+    }
+
+    private suspend fun attachCamera(s: DeviceSession) {
+        if (camera != null || cameraSink == null) return
+        var granted = false
+        Wearables.checkPermissionStatus(Permission.CAMERA)
+            .onSuccess { st -> granted = st == PermissionStatus.Granted }
+            .onFailure { e, _ -> say("Camera permission check: ${e.description}") }
+        if (!granted) {
+            val l = permLauncher
+            if (l == null) { say("Open BMW Dash to allow the glasses camera"); return }
+            say("Allow the glasses camera in Meta AI…")
+            android.os.Handler(android.os.Looper.getMainLooper()).post { try { l.launch(Permission.CAMERA) } catch (e: Exception) { say("Camera permission: ${e.message}") } }
+            return
+        }
+        s.addCamera(StreamConfiguration(videoQuality = VideoQuality.HIGH, frameRate = 24, compressVideo = true))
+            .onSuccess { c ->
+                camera = c
+                val st = c.stream
+                scope.launch { st.videoStream.collect { f -> cameraSink?.onGlassesFrame(f) } }
+                scope.launch {
+                    st.state.collect { state ->
+                        cameraSink?.onGlassesStream(state == StreamState.STREAMING, state.name)
+                        if (state == StreamState.CLOSED) camera = null
+                    }
+                }
+                scope.launch { st.errorStream.collect { e -> say("Glasses camera: ${e.description}") } }
+                st.start().onFailure { e, _ -> say("Glasses camera could not start: ${e.description}") }
+            }
+            .onFailure { e, _ -> say("Glasses camera not available: ${e.description}") }
+    }
+
+    private fun stopCamera() {
+        val c = camera; camera = null
+        try { c?.close() } catch (e: Exception) { Log.w(TAG, "camera stop", e) }
+    }
+
     private val app = context.applicationContext
     private val errors = CoroutineExceptionHandler { _, e -> Log.e(TAG, "glasses", e); say("Glasses error: ${e.message}") }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + errors)
@@ -58,6 +145,7 @@ class MetaHud(context: Context, private val listener: Listener) {
     @Volatile private var ready = false
     @Volatile private var starting = false
     @Volatile private var sending = false
+    @Volatile private var sessionStarted = false
     private var watchJob: Job? = null
     private var lastKey = ""
     private var lastSent = 0L
@@ -100,9 +188,15 @@ class MetaHud(context: Context, private val listener: Listener) {
                 scope.launch {
                     s.state.collect { st ->
                         when (st) {
-                            DeviceSessionState.STARTED -> if (display == null) attach(s)
+                            DeviceSessionState.STARTED -> {
+                                sessionStarted = true
+                                if (hudOn && display == null) attach(s) else if (!hudOn) say("Connected (camera only)")
+                                if (cameraSink != null && camera == null) scope.launch { attachCamera(s) }
+                            }
                             DeviceSessionState.STOPPED -> {
-                                ready = false; display = null; session = null
+                                sessionStarted = false
+                                ready = false; display = null; session = null; camera = null
+                                cameraSink?.onGlassesStream(false, "STOPPED")
                                 watchJob?.cancel(); watchJob = null
                                 say("Glasses disconnected. Tap Connect to start again")
                             }
@@ -132,15 +226,23 @@ class MetaHud(context: Context, private val listener: Listener) {
         )
     }
 
+    /** HUD switched on or off while connected */
+    fun applyHud() {
+        val s = session ?: return
+        if (hudOn && display == null && sessionStarted) attach(s)
+        if (!hudOn && display != null) { ready = false; display = null; watchJob?.cancel(); try { s.removeDisplay() } catch (e: Exception) { Log.w(TAG, "hud off", e) }; say("Connected (HUD off)") }
+    }
+
     fun stop() {
         ready = false
+        stopCamera()
         val s = session
         session = null; display = null
         try { s?.removeDisplay(); s?.stop() } catch (e: Exception) { Log.w(TAG, "stop", e) }
         say("Not connected")
     }
 
-    fun release() { stop(); scope.cancel() }
+    fun release() { stop(); scope.cancel(); if (instance === this) instance = null }
 
     /** called with the same input the dash uses for glasses; cheap when nothing changed */
     fun update(input: HudPicker.Input, leadMeters: Double) {
@@ -156,7 +258,8 @@ class MetaHud(context: Context, private val listener: Listener) {
         val lead = if (!leadMeters.isNaN() && leadMeters < 150) dist(leadMeters, mph) +
             (if (input.speed > 3) String.format(Locale.US, " · %.1f s", leadMeters / input.speed) else "") else ""
         val urgent = input.alarm != null || input.level >= Advisor.DANGER
-        val key = "$sp|$lim|$turn|$lead|$alert|${input.level}|${input.alarm}|${input.light}"
+        val key = "$sp|$lim|$turn|$lead|$alert|${input.level}|${input.alarm}|${input.light}" +
+            (if (detailed) "|$dRoad|$dTraffic|$dEta|$dRisk|$dWeather|$dRec" else "")
         val now = SystemClock.elapsedRealtime()
         val gap = if (urgent) 150 else 600
         if (key == lastKey && now - lastSent < 20_000) return  // resend now and then so the lens does not sleep
@@ -187,7 +290,7 @@ class MetaHud(context: Context, private val listener: Listener) {
 
     private fun draw(sp: Long, lim: Long, mph: Boolean, turn: String, lead: String, alert: String,
                      level: Int, alarm: Boolean, light: Int): Bitmap {
-        val w = 480; val h = 300
+        val w = 480; val h = if (detailed) 520 else 300
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
         c.drawColor(Color.BLACK)
@@ -228,6 +331,7 @@ class MetaHud(context: Context, private val listener: Listener) {
             p.textAlign = Paint.Align.LEFT; p.color = Color.WHITE; p.textSize = 32f
             c.drawText("Car ahead  $lead", 22f, y + 14f, p)
         }
+        if (detailed) detail(c, w, if (lead.isNotEmpty()) y + 40f else y)
         // alert bar
         val col = when { alarm || level >= Advisor.DANGER -> RED; level >= Advisor.WARN || alert.startsWith("!") -> AMBER; alert.isEmpty() -> 0; else -> CYAN }
         if (col != 0) {
@@ -244,6 +348,24 @@ class MetaHud(context: Context, private val listener: Listener) {
         return b
     }
 
+    private fun detail(c: Canvas, w: Int, top: Float) {
+        var y = top + 10f
+        p.style = Paint.Style.FILL; p.textAlign = Paint.Align.LEFT
+        fun line(t: String, col: Int, size: Float = 28f) {
+            if (t.isEmpty()) return
+            p.color = col; p.textSize = size
+            var s = t
+            while (p.measureText(s) > w - 36 && s.length > 4) s = s.substring(0, s.length - 2) + "…"
+            c.drawText(s, 22f, y + size * 0.8f, p); y += size + 12f
+        }
+        line(dRoad, Color.WHITE)
+        line(dTraffic, AMBER)
+        line(dEta, CYAN)
+        line(dRisk, when { dRiskLevel >= 3 -> RED; dRiskLevel == 2 -> AMBER; dRiskLevel == 1 -> CYAN; else -> GREEN })
+        line(dWeather, Color.rgb(190, 160, 255))
+        if (dRec) { p.color = RED; p.textSize = 24f; p.textAlign = Paint.Align.RIGHT; c.drawText("● REC", w - 22f, top + 30f, p); p.textAlign = Paint.Align.LEFT }
+    }
+
     private fun arrow(c: Canvas, x: Float, y: Float, dir: Int) {
         p.style = Paint.Style.STROKE; p.strokeWidth = 8f; p.color = CYAN; p.strokeCap = Paint.Cap.ROUND
         val path = Path()
@@ -258,6 +380,7 @@ class MetaHud(context: Context, private val listener: Listener) {
     companion object {
         private const val TAG = "MetaHud"
         @Volatile private var initDone = false
+        @JvmStatic @Volatile var instance: MetaHud? = null
         private val RED = Color.rgb(255, 70, 70)
         private val AMBER = Color.rgb(255, 176, 32)
         private val GREEN = Color.rgb(60, 220, 120)

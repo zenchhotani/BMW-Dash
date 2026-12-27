@@ -174,7 +174,12 @@ final class CameraEngine {
             }
             catch (Exception e) { Log.e(TAG, "camera", e); listener.onError("Camera failed: " + e.getMessage()); }
             // only when the person turned it on, and only after the phone camera is running as the fallback
-            if (prefs.rokid() && usbView != null && providerRef != null) {
+            if (prefs.metaCam() && usbView != null && providerRef != null) {
+                try {
+                    usb = new MetaCamera(usbView, rokidHost);
+                    usb.start();
+                } catch (Throwable e) { Log.e(TAG, "meta glasses camera", e); usb = null; listener.onError("Meta glasses camera could not start: " + e.getMessage()); }
+            } else if (prefs.rokid() && usbView != null && providerRef != null) {
                 try {
                     usb = new RokidCamera(usbView, rokidHost);
                     usb.start();
@@ -463,7 +468,7 @@ final class CameraEngine {
             tracker.aspect = h / (float) w;
             tracker.focal = focalOverLong * Math.max(w, h) / w;
             tracker.ego = fixSpeed; tracker.curvature = pathCurve;
-            tracker.headWorn = usbLive && usb instanceof RokidCamera;
+            tracker.headWorn = usbLive && (usb instanceof RokidCamera || usb instanceof MetaCamera);
 
             // people and animals must look right and not be a patch of glare
             boolean dim = dark || brightness < 90;
