@@ -174,6 +174,8 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
     private final Safety safety = new Safety();
     private CarId carId;
     private GlassesHud glasses;
+    private MetaHud meta;
+    private TextView metaStatusView;
     private AlarmView alarm;
     private TextView carCard, nightButton;
     private List<Track> tracks = new ArrayList<>();
@@ -195,6 +197,10 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         data.onChange = this::refresh;
         carId = new CarId(prefs);
         glasses = new GlassesHud(this);
+        meta = new MetaHud(this, new MetaHud.Listener() {
+            @Override public void onHudStatus(String text) { runOnUiThread(() -> { if (metaStatusView != null) metaStatusView.setText("Meta glasses: " + text); }); }
+            @Override public void onHudLockClip() { runOnUiThread(() -> lockClip("Clip locked from the glasses")); }
+        });
         locations = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
         sensors = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         tts = new TextToSpeech(this, s -> {
@@ -220,6 +226,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
 
     @Override public void onRequestPermissionsResult(int code, @NonNull String[] p, @NonNull int[] r) {
         super.onRequestPermissionsResult(code, p, r);
+        if (code == 7) { if (r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED) meta.start(this); else toast("Bluetooth permission is needed for the Meta glasses"); return; }
         if (code == 2) { if (r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED) glasses.test(); return; }
         begin();
     }
@@ -930,7 +937,9 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
 
     /** the newest line for display glasses (INMO GO3), sent as a notification their app mirrors; Setup > Glasses HUD */
     private void toGlasses(int level, String text, String alarmText, boolean seeing, double limit, long now) {
-        if (!prefs.glasses()) { glasses.clear(); return; }
+        boolean inmo = prefs.glasses(), mrb = prefs.metaHud();
+        if (!inmo) glasses.clear();
+        if (!inmo && !mrb) return;
         com.zen.bmwdash.core.HudPicker.Input h = new com.zen.bmwdash.core.HudPicker.Input();
         h.t = now; h.speed = speed; h.limit = limit; h.mph = prefs.mph();
         h.level = level;
@@ -939,7 +948,8 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         h.light = seeing ? light : 0;
         h.turnDir = turnDirNow; h.turnMeters = turnDistNow;
         h.turns = prefs.glassesTurns();
-        glasses.update(h);
+        if (inmo) glasses.update(h);
+        if (mrb && meta != null) meta.update(h, seeing && lead != null ? lead.distance : Double.NaN);
     }
 
     private void carCard(boolean seeing, boolean fresh) {
@@ -1753,6 +1763,13 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
                 requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
             else glasses.test();
         }));
+        CheckBox metaOn = check(p, "Meta Ray-Ban Display HUD: show speed, limit, next turn, the car ahead and alerts in colour on the glasses. Needs Developer Mode in the Meta AI app. Tap the HUD on the glasses to lock the clip", prefs.metaHud());
+        metaStatusView = Ui.text(this, "Meta glasses: " + meta.getStatus(), 12, Ui.DIM, false);
+        p.addView(metaStatusView);
+        p.addView(Ui.button(this, "Connect Meta glasses", Ui.BLUE, () -> {
+            prefs.edit().putBoolean("metahud", true).apply(); metaOn.setChecked(true);
+            connectMeta();
+        }));
         CheckBox mph = check(p, "Miles per hour", prefs.mph());
         CheckBox voice = check(p, "Spoken alerts and directions", prefs.voice());
         CheckBox auto = check(p, "Start recording when the app opens", prefs.autoRecord());
@@ -1771,7 +1788,8 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
             int g = 8;
             try { g = Math.max(1, Math.min(200, Integer.parseInt(gb.getText().toString().trim()))); } catch (NumberFormatException ignored) { }
             prefs.edit().putString("windykey", camKey.getText().toString().trim()).putBoolean("clean", clean.isChecked()).putBoolean("sharpcam", sharp.isChecked()).putBoolean("fastdet", fast.isChecked()).putBoolean("cool", cool.isChecked()).putBoolean("usbcam", usbCam.isChecked()).putBoolean("rokid", rokid.isChecked()).putBoolean("usbhd", usbHd.isChecked())
-                    .putBoolean("glasses", glassOn.isChecked()).putBoolean("glassturns", glassTurns.isChecked()).apply();
+                    .putBoolean("glasses", glassOn.isChecked()).putBoolean("glassturns", glassTurns.isChecked()).putBoolean("metahud", metaOn.isChecked()).apply();
+            if (!metaOn.isChecked()) meta.stop();
             if (glassOn.isChecked() && android.os.Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS))
                 requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
             if (!glassOn.isChecked()) glasses.clear();
@@ -1803,6 +1821,12 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         c.setText(s); c.setChecked(v);
         p.addView(c);
         return c;
+    }
+
+    private void connectMeta() {
+        if (android.os.Build.VERSION.SDK_INT >= 31 && !granted(Manifest.permission.BLUETOOTH_CONNECT))
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, 7);
+        else meta.start(this);
     }
 
     private void lockClip(String message) {
@@ -1845,6 +1869,9 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         resumed = true;
         map.view.onResume();
         if (drive != null && drive.isActive()) drive.view.onResume();
+        if (prefs.metaHud() && meta != null && (android.os.Build.VERSION.SDK_INT < 31 || granted(Manifest.permission.BLUETOOTH_CONNECT))) {
+            try { meta.autoStart(this); } catch (Throwable e) { android.util.Log.w("BMWDash", "meta", e); }
+        }
         android.os.PowerManager power = getSystemService(android.os.PowerManager.class);
         if (power != null) {
             heat = power.getCurrentThermalStatus();
@@ -1887,6 +1914,7 @@ public class MainActivity extends ComponentActivity implements CameraEngine.List
         if (tts != null) tts.shutdown();
         if (tone != null) tone.release();
         if (glasses != null) glasses.clear();
+        if (meta != null) meta.release();
         map.view.onDestroy();
         if (drive != null) drive.destroy();
         super.onDestroy();

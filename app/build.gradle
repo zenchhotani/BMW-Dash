@@ -1,4 +1,7 @@
-plugins { id 'com.android.application' }
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
 
 android {
     namespace 'com.zen.bmwdash'
@@ -10,6 +13,8 @@ android {
         versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int)
         versionName "1.0.${System.getenv('GITHUB_RUN_NUMBER') ?: '0'}"
         ndk { abiFilters 'arm64-v8a' }
+        // Meta glasses toolkit: 0 works in Developer Mode (no attestation)
+        manifestPlaceholders = [mwdat_application_id: '0', mwdat_client_token: '0']
     }
     // Personal sideload key kept in the repo so new builds install over old ones.
     signingConfigs {
@@ -26,6 +31,7 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     lint { abortOnError false; checkReleaseBuilds false }
+    packagingOptions { resources { excludes += ['/META-INF/{AL2.0,LGPL2.1}'] } }
 }
 
 dependencies {
@@ -46,6 +52,10 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-common:2.8.7'
     // USB (UVC) camera support, used only when turned on in Setup
     implementation 'com.herohan:UVCAndroid:1.0.12'
+    // Meta Ray-Ban Display HUD (Wearables Device Access Toolkit), used only when turned on in Setup
+    implementation 'com.meta.wearable:mwdat-core:1.2.0'
+    implementation 'com.meta.wearable:mwdat-display:1.2.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
 }
 
 // The object-detection model (Apache 2.0, from Google MediaPipe) is fetched at build time.
@@ -81,3 +91,5 @@ tasks.register('fetchModel') {
     }
 }
 preBuild.dependsOn 'fetchModel'
+
+kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
